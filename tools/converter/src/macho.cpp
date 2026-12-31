@@ -152,6 +152,7 @@ size_t island_size(SiteKind kind, uint8_t reg) {
         case SiteKind::Svc: return 24;
         case SiteKind::NopRead: return 0;
         case SiteKind::X18Small: return 36;
+        case SiteKind::X18Literal: return 56;
         case SiteKind::X18Big: return 88;
         case SiteKind::X18CondBranch: return 40;
     }
@@ -499,15 +500,79 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
                 words.push_back(a64::mrs_tpidrro_el0(b));
                 words.push_back(a64::and_clear_low_three_bits(b));
                 words.push_back(a64::ldr_x(b, b, a64::kTsdSlot6Offset));
+                if (info.pc_relative == a64::X18PcRelative::Adr ||
+                    info.pc_relative == a64::X18PcRelative::Adrp) {
+                    uint64_t target_runtime = 0;
+                    if (!a64::x18_pc_relative_target(site.word, info.pc_relative,
+                                                     site_runtime, target_runtime)) {
+                        error = "x18 PC-relative target address overflows";
+                        return {};
+                    }
+                    uint32_t adrp = 0;
+                    if (!a64::encode_adrp(slot.vaddr + 4 * 4,
+                                          target_runtime & ~uint64_t(0xFFF), v, adrp)) {
+                        error = "x18 PC-relative target is out of ADRP range";
+                        return {};
+                    }
+                    words.push_back(adrp);
+                    const unsigned low = static_cast<unsigned>(target_runtime & 0xFFFU);
+                    words.push_back(a64::add_imm(v, v, low));
+                    words.push_back(a64::str_x(v, b, a64::kThreadBlockX18Offset));
+                    words.push_back(a64::ldp_post_index(b, v, 31, 16));
+                    break;
+                }
                 words.push_back(a64::ldr_x(v, b, a64::kThreadBlockX18Offset));
                 uint32_t rewritten = 0;
                 if (!a64::rewrite_x18_instruction(site.word, info, v, site_runtime,
                                                   slot.vaddr + words.size() * 4,
                                                   rewritten)) {
-                    error = "x18 PC-relative instruction target is out of range of its island";
+                    error = "x18 instruction cannot be rewritten";
                     return {};
                 }
                 words.push_back(rewritten);
+                words.push_back(a64::str_x(v, b, a64::kThreadBlockX18Offset));
+                words.push_back(a64::ldp_post_index(b, v, 31, 16));
+                break;
+            }
+            case SiteKind::X18Literal: {
+                const a64::X18Info info = a64::analyze_x18(site.word);
+                a64::X18Scratch scratch;
+                if (!info.uses || info.pc_relative != a64::X18PcRelative::Literal ||
+                    !a64::choose_x18_scratch(site.word, info, false, scratch)) {
+                    error = "internal error: cannot pick x18 literal scratch registers";
+                    return {};
+                }
+                const unsigned b = scratch.block;
+                const unsigned v = scratch.value;
+                words.push_back(a64::stp_pre_index(b, v, 31, -16));
+                words.push_back(a64::mrs_tpidrro_el0(b));
+                words.push_back(a64::and_clear_low_three_bits(b));
+                words.push_back(a64::ldr_x(b, b, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(v, b, a64::kThreadBlockX18Offset));
+                uint64_t target_runtime = 0;
+                if (!a64::x18_pc_relative_target(site.word, info.pc_relative,
+                                                 site_runtime, target_runtime)) {
+                    error = "x18 LDR literal target address overflows";
+                    return {};
+                }
+                uint32_t adrp = 0;
+                if (!a64::encode_adrp(slot.vaddr + 5 * 4,
+                                      target_runtime & ~uint64_t(0xFFF), b, adrp)) {
+                    error = "x18 LDR literal target is out of ADRP range";
+                    return {};
+                }
+                words.push_back(adrp);
+                words.push_back(a64::add_imm(b, b, static_cast<unsigned>(target_runtime & 0xFFFU)));
+                uint32_t load = 0;
+                const unsigned opc = (site.word >> 30) & 3U;
+                if (!a64::ldr_literal_load(opc, v, b, load)) {
+                    error = "x18 LDR literal form is not supported";
+                    return {};
+                }
+                words.push_back(load);
+                words.push_back(a64::mrs_tpidrro_el0(b));
+                words.push_back(a64::and_clear_low_three_bits(b));
+                words.push_back(a64::ldr_x(b, b, a64::kTsdSlot6Offset));
                 words.push_back(a64::str_x(v, b, a64::kThreadBlockX18Offset));
                 words.push_back(a64::ldp_post_index(b, v, 31, 16));
                 break;
