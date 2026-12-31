@@ -5,6 +5,7 @@
 #include "linux_abi.hpp"
 #include "syscall_layer.hpp"
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -1374,19 +1375,612 @@ void test_signals() {
 
 void test_unsupported() {
     Fixture f;
-    CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);  // socket
-    CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(199, {}), -abi::kEnosys);  // socketpair
+    CHECK_EQ(f.invoke(abi::kSysSendmsg, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysSendmsg, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysRecvmsg, {}), -abi::kEnosys);
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
     CHECK_EQ(f.layer->unsupported_total(), 4);
     const auto counts = f.layer->unsupported_syscalls();
-    CHECK_EQ(counts.at(198), 2);
-    CHECK_EQ(counts.at(199), 1);
+    CHECK_EQ(counts.at(abi::kSysSendmsg), 2);
+    CHECK_EQ(counts.at(abi::kSysRecvmsg), 1);
     CHECK_EQ(counts.at(139), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
     CHECK_EQ(f.layer->unsupported_total(), 4);
     CHECK_EQ(f.invoke(96, {0}), ::getpid());  // no new unsupported entry
+}
+
+void test_sockets() {
+    Fixture f;
+    auto socket_call = [&](int domain, int type, int protocol) {
+        return f.invoke(abi::kSysSocket,
+                        {static_cast<std::uint64_t>(static_cast<std::int64_t>(domain)),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(type)),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(protocol))});
+    };
+    auto make_v4 = [](std::uint16_t port, unsigned char a, unsigned char b,
+                      unsigned char c, unsigned char d) {
+        std::array<unsigned char, 16> out{};
+        out[0] = 2;
+        out[1] = 0;
+        out[2] = static_cast<unsigned char>(port >> 8);
+        out[3] = static_cast<unsigned char>(port & 0xff);
+        out[4] = a;
+        out[5] = b;
+        out[6] = c;
+        out[7] = d;
+        return out;
+    };
+    auto port_of = [](const std::array<unsigned char, 16>& address) {
+        return static_cast<std::uint16_t>((static_cast<std::uint16_t>(address[2]) << 8) |
+                                           address[3]);
+    };
+    auto getsockname = [&](int fd, std::array<unsigned char, 16>& address,
+                           std::uint32_t& length) {
+        length = static_cast<std::uint32_t>(address.size());
+        return f.invoke(abi::kSysGetsockname,
+                        {static_cast<std::uint64_t>(fd), ptr_of(address.data()),
+                         ptr_of(&length)});
+    };
+    auto bind_v4 = [&](int fd, const std::array<unsigned char, 16>& address) {
+        return f.invoke(abi::kSysBind,
+                        {static_cast<std::uint64_t>(fd), ptr_of(address.data()),
+                         address.size()});
+    };
+    auto connect_v4 = [&](int fd, const std::array<unsigned char, 16>& address) {
+        return f.invoke(abi::kSysConnect,
+                        {static_cast<std::uint64_t>(fd), ptr_of(address.data()),
+                         address.size()});
+    };
+    auto send_to = [&](int fd, const void* data, std::size_t size, std::uint32_t flags,
+                       const void* address, std::uint32_t address_length) {
+        return f.invoke(abi::kSysSendto,
+                        {static_cast<std::uint64_t>(fd), ptr_of(data), size, flags,
+                         ptr_of(address), address_length});
+    };
+    auto recv_from = [&](int fd, void* data, std::size_t size, std::uint32_t flags,
+                         void* address, std::uint32_t* address_length) {
+        return f.invoke(abi::kSysRecvfrom,
+                        {static_cast<std::uint64_t>(fd), ptr_of(data), size, flags,
+                         ptr_of(address), ptr_of(address_length)});
+    };
+
+    // Creation validation.
+    CHECK_EQ(socket_call(abi::kAfUnspec, abi::kSockStream, 0), -abi::kEafnosupport);
+    CHECK_EQ(socket_call(16, abi::kSockStream, 0), -abi::kEafnosupport);
+    CHECK_EQ(socket_call(abi::kAfInet, abi::kSockRaw, 0), -abi::kEperm);
+    CHECK_EQ(socket_call(abi::kAfInet, 0, 0), -abi::kEinval);
+    CHECK_EQ(socket_call(abi::kAfInet, abi::kSockStream | 0x100, 0), -abi::kEinval);
+    CHECK_EQ(socket_call(abi::kAfInet, abi::kSockStream, abi::kIpprotoUdp),
+             -abi::kEprotonosupport);
+    CHECK_EQ(socket_call(abi::kAfInet, abi::kSockDgram, abi::kIpprotoTcp),
+             -abi::kEprotonosupport);
+    CHECK_EQ(socket_call(abi::kAfUnix, abi::kSockStream, abi::kIpprotoTcp),
+             -abi::kEprotonosupport);
+    CHECK_EQ(socket_call(abi::kAfInet, abi::kSockStream, 99), -abi::kEprotonosupport);
+
+    // AF_UNIX socketpair with non-blocking and close-on-exec flags.
+    const int pair_flags = abi::kSockStream |
+                           static_cast<int>(abi::kSockNonblock | abi::kSockCloexec);
+    int pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, static_cast<std::uint64_t>(pair_flags), 0,
+                       ptr_of(pair)}),
+             0);
+    CHECK(pair[0] >= 0 && pair[1] >= 0 && pair[0] != pair[1]);
+    CHECK_EQ(pair[0] >= 3, true);
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(pair[0]), abi::kFGetfl, 0}),
+             static_cast<std::int64_t>(abi::kORdwr | abi::kONonblock));
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(pair[0]), abi::kFGetfd, 0}),
+             static_cast<std::int64_t>(abi::kFdCloexec));
+    const char ping[] = "ping";
+    char pong[16] = {0};
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(ping), 4}),
+             4);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(pong), sizeof(pong)}),
+             4);
+    CHECK(std::memcmp(pong, ping, 4) == 0);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(pong), sizeof(pong)}),
+             -abi::kEagain);
+    CHECK_EQ(send_to(pair[0], "xy", 2, 0, nullptr, 0), 2);
+    CHECK_EQ(recv_from(pair[1], pong, sizeof(pong), 0, nullptr, nullptr), 2);
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(pong), 4, 0}),
+             -abi::kEspipe);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(pair[0]), 0, 0}),
+             -abi::kEspipe);
+    abi::LinuxStat socket_stat{};
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(&socket_stat)}),
+             0);
+    CHECK_EQ(socket_stat.st_mode & abi::kSIfmt, abi::kSIfsock);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead | abi::kProtWrite, abi::kMapPrivate,
+                       static_cast<std::uint64_t>(pair[0]), 0}),
+             -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead | abi::kProtWrite, abi::kMapShared,
+                       static_cast<std::uint64_t>(pair[0]), 0}),
+             -abi::kEperm);
+    char link_buffer[64] = {0};
+    const std::string pair_link = "/proc/self/fd/" + std::to_string(pair[0]);
+    const std::int64_t link_length =
+        f.invoke(abi::kSysReadlinkat,
+                 {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                  ptr_of(pair_link.c_str()), ptr_of(link_buffer), sizeof(link_buffer)});
+    CHECK(link_length > 9);
+    CHECK(std::string(link_buffer, static_cast<std::size_t>(link_length))
+              .rfind("socket:[", 0) == 0);
+    const int duplicate = static_cast<int>(
+        f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(pair[0])}));
+    CHECK(duplicate >= 0);
+    CHECK_EQ(send_to(duplicate, "z", 1, 0, nullptr, 0), 1);
+    CHECK_EQ(recv_from(pair[1], pong, sizeof(pong), 0, nullptr, nullptr), 1);
+    CHECK_EQ(pong[0], 'z');
+    CHECK_EQ(f.invoke(abi::kSysShutdown,
+                      {static_cast<std::uint64_t>(pair[0]), abi::kShutWr}),
+             0);
+    CHECK_EQ(recv_from(pair[1], pong, sizeof(pong), 0, nullptr, nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysShutdown,
+                      {static_cast<std::uint64_t>(pair[0]), 3}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(duplicate)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(pair[0]), 0, 0}),
+             -abi::kEbadf);
+
+    // Socketpair validation and datagram socketpair.
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfInet, abi::kSockStream, 0, ptr_of(pair)}),
+             -abi::kEafnosupport);
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, abi::kIpprotoTcp, ptr_of(pair)}),
+             -abi::kEprotonosupport);
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockDgram | 0x100, 0, ptr_of(pair)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockDgram, 0, ptr_of(pair)}),
+             0);
+    std::array<unsigned char, 16> pair_address{};
+    std::uint32_t pair_address_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(pair_address.data()),
+                       ptr_of(&pair_address_length)}),
+             0);
+    CHECK_EQ(pair_address_length, 2);
+    CHECK_EQ(pair_address[0], abi::kAfUnix);
+    pair_address_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysGetpeername,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(pair_address.data()),
+                       ptr_of(&pair_address_length)}),
+             0);
+    CHECK_EQ(pair_address_length, 2);
+    CHECK_EQ(pair_address[0], abi::kAfUnix);
+    CHECK_EQ(send_to(pair[0], "abc", 3, 0, nullptr, 0), 3);
+    CHECK_EQ(send_to(pair[0], "def", 3, 0, nullptr, 0), 3);
+    CHECK_EQ(recv_from(pair[1], pong, sizeof(pong), 0, nullptr, nullptr), 3);
+    CHECK(std::memcmp(pong, "abc", 3) == 0);
+    CHECK_EQ(recv_from(pair[1], pong, sizeof(pong), 0, nullptr, nullptr), 3);
+    CHECK(std::memcmp(pong, "def", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+
+    // MSG_MORE is accepted on sendto, and a closed peer returns EPIPE
+    // without raising host SIGPIPE (signals are not delivered yet).
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair)}),
+             0);
+    CHECK_EQ(send_to(pair[0], "ab", 2, abi::kMsgMore, nullptr, 0), 2);
+    CHECK_EQ(send_to(pair[0], "cd", 2, 0, nullptr, 0), 2);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+    CHECK_EQ(send_to(pair[0], "x", 1, 0, nullptr, 0), -abi::kEpipe);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of("x"), 1}),
+             -abi::kEpipe);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+
+    // Non-socket descriptors and bad descriptors.
+    const int devnull = static_cast<int>(
+        open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly));
+    CHECK(devnull >= 0);
+    int32_t one = 1;
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(devnull), abi::kSolSocket,
+                       abi::kSoReuseaddr, ptr_of(&one), 4}),
+             -abi::kEnotsock);
+    std::uint32_t address_length = 16;
+    std::array<unsigned char, 16> address{};
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(devnull), ptr_of(address.data()),
+                       ptr_of(&address_length)}),
+             -abi::kEnotsock);
+    CHECK_EQ(f.invoke(abi::kSysShutdown,
+                      {static_cast<std::uint64_t>(devnull), abi::kShutRd}),
+             -abi::kEnotsock);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(devnull)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysConnect, {9999, ptr_of(address.data()), 16}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}),
+             -abi::kEbadf);
+
+    // TCP loopback: bind, listen, connect, accept4, address exchange.
+    const int server = static_cast<int>(socket_call(abi::kAfInet, abi::kSockStream, 0));
+    CHECK(server >= 0);
+    one = 1;
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(server), abi::kSolSocket,
+                       abi::kSoReuseaddr, ptr_of(&one), 4}),
+             0);
+    int32_t value = 0;
+    std::uint32_t value_length = 4;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(server), abi::kSolSocket,
+                       abi::kSoReuseaddr, ptr_of(&value), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, 4);
+    CHECK(value != 0);
+    std::array<unsigned char, 16> bind_address = make_v4(0, 127, 0, 0, 1);
+    CHECK_EQ(bind_v4(server, bind_address), 0);
+    CHECK_EQ(f.invoke(abi::kSysListen, {static_cast<std::uint64_t>(server), 4}), 0);
+    std::array<unsigned char, 16> server_address{};
+    std::uint32_t server_length = 16;
+    CHECK_EQ(getsockname(server, server_address, server_length), 0);
+    CHECK_EQ(server_length, 16);
+    CHECK_EQ(server_address[0], 2);
+    CHECK_EQ(server_address[1], 0);
+    CHECK_EQ(server_address[4], 127);
+    CHECK_EQ(server_address[7], 1);
+    CHECK(port_of(server_address) != 0);
+    // Truncated getsockname still reports the full address length.
+    std::array<unsigned char, 4> short_address{};
+    short_address.fill(0xAA);
+    std::uint32_t short_length = static_cast<std::uint32_t>(short_address.size());
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(server), ptr_of(short_address.data()),
+                       ptr_of(&short_length)}),
+             0);
+    CHECK_EQ(short_length, 16);
+    CHECK_EQ(short_address[0], 2);
+    CHECK_EQ(short_address[2], server_address[2]);
+    CHECK_EQ(short_address[3], server_address[3]);
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(server), 0, ptr_of(&server_length)}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(server), ptr_of(server_address.data()), 0}),
+             -abi::kEfault);
+
+    const int client = static_cast<int>(socket_call(abi::kAfInet, abi::kSockStream, 0));
+    CHECK(client >= 0);
+    CHECK_EQ(f.invoke(abi::kSysAccept4,
+                      {static_cast<std::uint64_t>(server), 0, 0, 0x100}),
+             -abi::kEinval);
+    CHECK_EQ(connect_v4(client, server_address), 0);
+    std::array<unsigned char, 16> client_address{};
+    std::uint32_t client_length = 16;
+    CHECK_EQ(getsockname(client, client_address, client_length), 0);
+    CHECK_EQ(client_length, 16);
+    CHECK(port_of(client_address) != 0);
+    std::array<unsigned char, 16> peer_address{};
+    std::uint32_t peer_length = 16;
+    const int accepted = static_cast<int>(f.invoke(
+        abi::kSysAccept4,
+        {static_cast<std::uint64_t>(server), ptr_of(peer_address.data()),
+         ptr_of(&peer_length),
+         abi::kSockNonblock | abi::kSockCloexec}));
+    CHECK(accepted >= 0);
+    CHECK_EQ(peer_length, 16);
+    CHECK_EQ(peer_address[0], 2);
+    CHECK_EQ(peer_address[4], 127);
+    CHECK_EQ(port_of(peer_address), port_of(client_address));
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(accepted), abi::kFGetfl, 0}),
+             static_cast<std::int64_t>(abi::kORdwr | abi::kONonblock));
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(accepted), abi::kFGetfd, 0}),
+             static_cast<std::int64_t>(abi::kFdCloexec));
+    std::array<unsigned char, 16> peer_of_client{};
+    std::uint32_t peer_of_client_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysGetpeername,
+                      {static_cast<std::uint64_t>(client), ptr_of(peer_of_client.data()),
+                       ptr_of(&peer_of_client_length)}),
+             0);
+    CHECK_EQ(peer_of_client_length, 16);
+    CHECK_EQ(port_of(peer_of_client), port_of(server_address));
+    std::uint32_t type_length = 4;
+    int32_t socket_type = 0;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(accepted), abi::kSolSocket,
+                       abi::kSoType, ptr_of(&socket_type), ptr_of(&type_length)}),
+             0);
+    CHECK_EQ(type_length, 4);
+    CHECK_EQ(socket_type, abi::kSockStream);
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(accepted), abi::kSolSocket,
+                       abi::kSoError, ptr_of(&socket_type), ptr_of(&type_length)}),
+             0);
+    CHECK_EQ(socket_type, 0);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(accepted), abi::kIpprotoTcp,
+                       abi::kTcpNodelay, ptr_of(&one), 4}),
+             0);
+    value = 0;
+    value_length = 4;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(accepted), abi::kIpprotoTcp,
+                       abi::kTcpNodelay, ptr_of(&value), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, 4);
+    CHECK_EQ(value, 1);
+
+    CHECK_EQ(send_to(client, "hello", 5, 0, nullptr, 0), 5);
+    CHECK_EQ(recv_from(accepted, pong, sizeof(pong), 0, nullptr, nullptr), 5);
+    CHECK(std::memcmp(pong, "hello", 5) == 0);
+    CHECK_EQ(send_to(accepted, "world", 5, 0, nullptr, 0), 5);
+    CHECK_EQ(recv_from(client, pong, sizeof(pong), 0, nullptr, nullptr), 5);
+    CHECK(std::memcmp(pong, "world", 5) == 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(client), ptr_of("abc"), 3}),
+             3);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(accepted), ptr_of(pong), 3}),
+             3);
+    CHECK(std::memcmp(pong, "abc", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(accepted), ptr_of(pong), 3, 0}),
+             -abi::kEspipe);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(accepted), 0, 0}),
+             -abi::kEspipe);
+    CHECK_EQ(f.invoke(abi::kSysShutdown,
+                      {static_cast<std::uint64_t>(accepted), abi::kShutWr}),
+             0);
+    CHECK_EQ(recv_from(client, pong, sizeof(pong), 0, nullptr, nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(accepted)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(server)}), 0);
+
+    // Non-blocking listener and refused connection errors.
+    const int listener = static_cast<int>(
+        socket_call(abi::kAfInet, abi::kSockStream | static_cast<int>(abi::kSockNonblock), 0));
+    CHECK(listener >= 0);
+    std::array<unsigned char, 16> loopback = make_v4(0, 127, 0, 0, 1);
+    CHECK_EQ(bind_v4(listener, loopback), 0);
+    CHECK_EQ(f.invoke(abi::kSysListen, {static_cast<std::uint64_t>(listener), 1}), 0);
+    std::array<unsigned char, 16> listener_address{};
+    std::uint32_t listener_length = 16;
+    CHECK_EQ(getsockname(listener, listener_address, listener_length), 0);
+    std::array<unsigned char, 16> pending_peer{};
+    std::uint32_t pending_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysAccept4,
+                      {static_cast<std::uint64_t>(listener), ptr_of(pending_peer.data()),
+                       ptr_of(&pending_length), 0}),
+             -abi::kEagain);
+    // Linux consumes a pending connection when accept4 has an address buffer
+    // but a null address-length pointer and returns EFAULT.
+    const int pending_client =
+        static_cast<int>(socket_call(abi::kAfInet, abi::kSockStream, 0));
+    CHECK(pending_client >= 0);
+    CHECK_EQ(connect_v4(pending_client, listener_address), 0);
+    CHECK_EQ(f.invoke(abi::kSysAccept4,
+                      {static_cast<std::uint64_t>(listener), ptr_of(pending_peer.data()), 0,
+                       0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysAccept4,
+                      {static_cast<std::uint64_t>(listener), 0, 0, 0}),
+             -abi::kEagain);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pending_client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(listener)}), 0);
+    const int refused = static_cast<int>(socket_call(abi::kAfInet, abi::kSockStream, 0));
+    CHECK(refused >= 0);
+    const std::int64_t refused_result = connect_v4(refused, listener_address);
+    CHECK_EQ(refused_result, -abi::kEconnrefused);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(refused)}), 0);
+
+    // UDP loopback with source address and non-blocking switch.
+    const int udp_server = static_cast<int>(socket_call(abi::kAfInet, abi::kSockDgram, 0));
+    CHECK(udp_server >= 0);
+    CHECK_EQ(bind_v4(udp_server, loopback), 0);
+    std::array<unsigned char, 16> udp_server_address{};
+    std::uint32_t udp_server_length = 16;
+    CHECK_EQ(getsockname(udp_server, udp_server_address, udp_server_length), 0);
+    CHECK(port_of(udp_server_address) != 0);
+    const int udp_client = static_cast<int>(socket_call(abi::kAfInet, abi::kSockDgram, 0));
+    CHECK(udp_client >= 0);
+    CHECK_EQ(bind_v4(udp_client, loopback), 0);
+    std::array<unsigned char, 16> udp_client_address{};
+    std::uint32_t udp_client_length = 16;
+    CHECK_EQ(getsockname(udp_client, udp_client_address, udp_client_length), 0);
+    CHECK_EQ(send_to(udp_client, "datagram", 8, 0, udp_server_address.data(), 16), 8);
+    std::array<unsigned char, 16> source{};
+    std::uint32_t source_length = 16;
+    CHECK_EQ(recv_from(udp_server, pong, sizeof(pong), 0, source.data(), &source_length),
+             8);
+    CHECK(std::memcmp(pong, "datagram", 8) == 0);
+    CHECK_EQ(source_length, 16);
+    CHECK_EQ(source[0], 2);
+    CHECK_EQ(source[4], 127);
+    CHECK_EQ(source[7], 1);
+    CHECK_EQ(port_of(source), port_of(udp_client_address));
+    // Source address truncation reports the full length.
+    CHECK_EQ(send_to(udp_client, "xy", 2, 0, udp_server_address.data(), 16), 2);
+    std::array<unsigned char, 4> short_source{};
+    short_source.fill(0xAA);
+    source_length = 4;
+    CHECK_EQ(recv_from(udp_server, pong, sizeof(pong), 0, short_source.data(),
+                       &source_length),
+             2);
+    CHECK_EQ(source_length, 16);
+    CHECK_EQ(short_source[0], 2);
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(udp_server), abi::kFSetfl,
+                       abi::kONonblock}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFcntl,
+                      {static_cast<std::uint64_t>(udp_server), abi::kFGetfl, 0}),
+             static_cast<std::int64_t>(abi::kORdwr | abi::kONonblock));
+    CHECK_EQ(recv_from(udp_server, pong, sizeof(pong), 0, nullptr, nullptr),
+             -abi::kEagain);
+    CHECK_EQ(send_to(udp_client, "z", 1, 0, udp_server_address.data(), 16), 1);
+    CHECK_EQ(recv_from(udp_server, pong, sizeof(pong), abi::kMsgDontwait, nullptr, nullptr),
+             1);
+    // Connected datagram send/recv through sendto with no destination.
+    const int udp_connected = static_cast<int>(socket_call(abi::kAfInet, abi::kSockDgram, 0));
+    CHECK(udp_connected >= 0);
+    CHECK_EQ(connect_v4(udp_connected, udp_server_address), 0);
+    CHECK_EQ(send_to(udp_connected, "q", 1, 0, nullptr, 0), 1);
+    CHECK_EQ(recv_from(udp_server, pong, sizeof(pong), 0, nullptr, nullptr), 1);
+    CHECK_EQ(pong[0], 'q');
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(udp_connected)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(udp_client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(udp_server)}), 0);
+
+    // Socket options and validation.
+    const int options_fd = static_cast<int>(socket_call(abi::kAfInet, abi::kSockStream, 0));
+    CHECK(options_fd >= 0);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoReuseaddr, ptr_of(&one), 8}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoReuseaddr, ptr_of(&one), 2}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoReuseaddr, 0, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoReuseaddr, 0, 4}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoType, ptr_of(&one), 4}),
+             -abi::kEnoprotoopt);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket, 999,
+                       ptr_of(&one), 4}),
+             -abi::kEnoprotoopt);
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), 99, 1,
+                       ptr_of(&one), ptr_of(&value_length)}),
+             -abi::kEopnotsupp);
+    value_length = 2;
+    value = 0;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoType, ptr_of(&value), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, 2);
+    CHECK_EQ(value & 0xff, abi::kSockStream);
+    value_length = 0;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoType, 0, ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, 0);
+    value_length = 4;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoType, 0, ptr_of(&value_length)}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoType, ptr_of(&value), 0}),
+             -abi::kEfault);
+    struct GuestLinger {
+        std::int32_t onoff;
+        std::int32_t linger;
+    } linger{1, 5};
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoLinger, ptr_of(&linger), sizeof(linger)}),
+             0);
+    GuestLinger read_linger{0, 0};
+    value_length = sizeof(read_linger);
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoLinger, ptr_of(&read_linger), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, sizeof(read_linger));
+    CHECK_EQ(read_linger.onoff, 1);
+    CHECK_EQ(read_linger.linger, 5);
+    abi::LinuxTimeval timeout{0, 100000};
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoRcvtimeo, ptr_of(&timeout), sizeof(timeout)}),
+             0);
+    abi::LinuxTimeval read_timeout{0, 0};
+    value_length = sizeof(read_timeout);
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoRcvtimeo, ptr_of(&read_timeout), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value_length, sizeof(read_timeout));
+    CHECK_EQ(read_timeout.tv_sec, 0);
+    CHECK_EQ(read_timeout.tv_usec, 100000);
+    abi::LinuxTimeval bad_timeout{0, 1000000};
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(options_fd), abi::kSolSocket,
+                       abi::kSoRcvtimeo, ptr_of(&bad_timeout), sizeof(bad_timeout)}),
+             -abi::kEdom);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(options_fd)}), 0);
+
+    // IPv6 loopback.
+    const int v6_server = static_cast<int>(socket_call(abi::kAfInet6, abi::kSockDgram, 0));
+    CHECK(v6_server >= 0);
+    CHECK_EQ(f.invoke(abi::kSysSetsockopt,
+                      {static_cast<std::uint64_t>(v6_server), abi::kIpprotoIpv6,
+                       abi::kIpv6V6only, ptr_of(&one), 4}),
+             0);
+    value = 0;
+    value_length = 4;
+    CHECK_EQ(f.invoke(abi::kSysGetsockopt,
+                      {static_cast<std::uint64_t>(v6_server), abi::kIpprotoIpv6,
+                       abi::kIpv6V6only, ptr_of(&value), ptr_of(&value_length)}),
+             0);
+    CHECK_EQ(value, 1);
+    std::array<unsigned char, 28> v6_address{};
+    v6_address[0] = 10;
+    v6_address[1] = 0;
+    v6_address[8 + 15] = 1;  // ::1
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(v6_server), ptr_of(v6_address.data()),
+                       v6_address.size()}),
+             0);
+    std::array<unsigned char, 28> v6_bound{};
+    std::uint32_t v6_length = 28;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(v6_server), ptr_of(v6_bound.data()),
+                       ptr_of(&v6_length)}),
+             0);
+    CHECK_EQ(v6_length, 28);
+    CHECK_EQ(v6_bound[0], 10);
+    CHECK(v6_bound[2] != 0 || v6_bound[3] != 0);
+    const int v6_client = static_cast<int>(socket_call(abi::kAfInet6, abi::kSockDgram, 0));
+    CHECK(v6_client >= 0);
+    CHECK_EQ(f.invoke(abi::kSysSendto,
+                      {static_cast<std::uint64_t>(v6_client), ptr_of("v6"), 2, 0,
+                       ptr_of(v6_bound.data()), 28}),
+             2);
+    CHECK_EQ(f.invoke(abi::kSysRecvfrom,
+                      {static_cast<std::uint64_t>(v6_server), ptr_of(pong), sizeof(pong), 0,
+                       0, 0}),
+             2);
+    CHECK(std::memcmp(pong, "v6", 2) == 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(v6_client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(v6_server)}), 0);
 }
 
 }  // namespace
@@ -1403,6 +1997,7 @@ int main() {
     test_time_random_process();
     test_futex();
     test_signals();
+    test_sockets();
     test_unsupported();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s) out of %d check(s)\n", g_failures, g_checks);
