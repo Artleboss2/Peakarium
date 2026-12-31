@@ -10,6 +10,12 @@ The build tool turns one APK into one self-contained IPA. The user installs
 that IPA with Sideloadly and opens it. Nothing else is installed, imported, or
 configured on the iPhone.
 
+<p align="center">
+  <img src="images/product-shape.svg" alt="One APK converted by the Peakarium build tool, signed with Sideloadly and installed on the iPhone 11, plus what is not in version 1" width="100%">
+</p>
+
+`app.apk` → Peakarium build tool → `Peakarium-<package>.ipa` → Sideloadly → iPhone 11.
+
 ## Why this shape
 
 Three platform facts shape the product (sources: Apple platform security,
