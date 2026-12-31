@@ -22,13 +22,14 @@ and checked on the iPhone 11 as described below.
 ## Preview the home screen before building
 
 Before building, check what the shell will show. The interactive preview
-[`ui-preview.html`](ui-preview.html) reproduces `HomeView.swift` for the five
-screen states: base IPA, signing gate loaded, signing gate failed, ready app,
-and incompatible manifest. It works in a browser without Xcode and includes
-layout guides for safe areas and margins.
+[`ui-preview.html`](ui-preview.html) reproduces `HomeView.swift` for all nine
+screen states: each launch state (no application, ready app, incompatible
+manifest) with no signing-gate line, a loaded gate, or a failed gate. It works
+in a browser without Xcode and includes layout guides for safe areas and
+margins.
 
 <p align="center">
-  <img src="images/ui-preview.png" alt="Peakarium home screen preview in five iPhone 11 states: base, signing gate loaded, signing gate failed, ready app, incompatible manifest" width="100%">
+  <img src="images/ui-preview.png" alt="Peakarium home screen preview in nine iPhone 11 states: three launch states, each with no signing gate, a loaded gate, or a failed gate" width="100%">
 </p>
 
 This is an HTML preview, not a capture of the compiled app. The real screen
