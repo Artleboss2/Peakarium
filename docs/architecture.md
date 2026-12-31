@@ -191,13 +191,25 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   `MSG_TRUNC` (receive); other flags return `-EINVAL`. Host SIGPIPE is
   suppressed on socket sends while real signal delivery is not implemented,
   so a closed peer returns `-EPIPE` instead of terminating the runtime.
-  `mmap` on a socket descriptor returns `-EPERM`. `sendmsg`, `recvmsg` and
-  `poll`/`select` are still unsupported and counted, and AF_UNIX pathname
-  bind/connect and AF_UNIX sendto destinations return `-ENOSYS`. Real signal
-  delivery is not implemented and remains counted as unsupported; symlinks
-  are never followed in guest mounts. The socket tests run on Linux;
-  Darwin-specific `sockaddr` length fields and `SO_NOSIGPIPE` are
-  compile-guarded and not exercised on a Mac or iPhone yet.
+  `mmap` on a socket descriptor returns `-EPERM`. `ppoll` supports up to
+  1048576 `pollfd` entries: sockets and host files wait through host
+  `poll(2)`, directory snapshots and memfd report only requested read/write
+  readiness bits (`POLLIN`, `POLLRDNORM`, `POLLOUT`, `POLLWRNORM`) like
+  regular files, while `POLLPRI` and band bits wait for the timeout; negative
+  fds are ignored and invalid fds return `POLLNVAL`. `pselect6` supports up to
+  1024 descriptors with read, write and except `fd_set`s and returns `-EBADF`
+  for a descriptor outside the table. Both use host millisecond timeout
+  rounding and validate a non-null signal mask argument (8-byte sigset)
+  without applying it because signal delivery is not implemented. Host
+  `revents` are filtered to the requested bits plus `POLLERR`, `POLLHUP` and
+  `POLLNVAL`; `POLLRDHUP` is mapped only where the host defines it.
+  `sendmsg` and `recvmsg` are still unsupported
+  and counted, and AF_UNIX pathname bind/connect and AF_UNIX sendto
+  destinations return `-ENOSYS`. Real signal delivery remains counted as
+  unsupported; symlinks are never followed in guest mounts. The socket and
+  polling tests run on Linux; Darwin-specific `sockaddr` length fields and
+  `SO_NOSIGPIPE` are compile-guarded and not exercised on a Mac or iPhone
+  yet.
 
 ### Library conversion (build time)
 
