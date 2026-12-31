@@ -27,7 +27,7 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 ## Layout
 
 <p align="center">
-  <img src="docs/images/repository-map.svg" alt="Peakarium repository map with existing folders and the planned engine" width="100%">
+  <img src="docs/images/repository-map.svg" alt="Peakarium repository map with build tools, engine v0 cores and planned runtime parts" width="100%">
 </p>
 
 - `Sources/Peakarium`: SwiftUI app shell (xtool product `Peakarium`).
@@ -38,11 +38,17 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
   dylib containers), built with `make`; no external dependencies.
 - `docs`: product, architecture, roadmap, building guide, manifest schema,
   container format.
+- `engine/loader`: portable C++20 loader v0 core (container metadata, guest
+  ELF parsing, linking, relocations, tests).
+- `engine/syscall`: portable C++20 Linux AArch64 syscall layer v0 (memory,
+  files, futex, clocks, signals, tests).
 
 ## Checks
 
 - `python3 -m unittest discover -s tools/peakarium/tests -t tools/peakarium`
 - `make -C tools/converter test`
+- `make -C engine/loader test`
+- `make -C engine/syscall test`
 - On a Mac with Xcode and xtool: `xtool dev build --ipa --configuration release`
 - `swift test` on macOS for `PeakariumCore`.
 
