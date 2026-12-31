@@ -26,6 +26,10 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 
 ## Layout
 
+<p align="center">
+  <img src="docs/images/repository-map.svg" alt="Peakarium repository map with existing folders and the planned engine" width="100%">
+</p>
+
 - `Sources/Peakarium`: SwiftUI app shell (xtool product `Peakarium`).
 - `Sources/PeakariumCore`: platform-independent model and rules.
 - `Support`: `Info.plist`, app icon.
