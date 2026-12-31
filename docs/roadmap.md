@@ -39,8 +39,12 @@ multi-register and unsupported thread-pointer instructions, and SVE/SME
 instructions (not supported on the A13) with all reasons at once, and writes
 the Mach-O dylib container v0 (`docs/container-format.md`). It is tested on
 this machine, including two real clang/ld.lld fixtures and a real `x18` fixture;
-it has not been loaded on the iPhone yet. Still missing: the signing gate,
-loader v0, syscall layer v0, guest system v0, and the probe pipeline.
+it has not been loaded on the iPhone yet. The signing gate harness exists
+(`peakarium signing-gate` stages a test IPA with a converted container in
+`Frameworks/`, and the shell reports the `dlopen` result on screen); the Mac
+build, Sideloadly signing and iPhone 11 run are still to be done. Still
+missing: the completed signing gate check, loader v0, syscall layer v0, guest
+system v0, and the probe pipeline.
 
 Work:
 
@@ -48,12 +52,15 @@ Work:
    `x18`, align to 16 KiB, write Mach-O dylib containers; refuse the rest
    with reasons. Unit tests on small assembled fixtures for each rewrite and
    each refusal. Done for `TPIDR_EL0`, moves through `x18`, `svc #0` and
-   baseline A64 `x18` rewriting (SVE/SME words are refused as unsupported);
-   the signing gate is next.
+   baseline A64 `x18` rewriting (SVE/SME words are refused as unsupported).
+   The signing gate harness is in place; run it on the iPhone 11 next.
 2. Signing gate: build the probe IPA, install with Sideloadly on the iPhone
    11, confirm the app loads a converted container from `Frameworks/` with
    no JIT and no certificate import. If Sideloadly does not re-sign nested
-   dylibs correctly, fix the packaging before writing more code.
+   dylibs correctly, fix the packaging before writing more code. Harness:
+   `peakarium signing-gate` stages the test IPA and the shell reports the
+   `dlopen` result; `docs/building.md` has the Mac steps. This check is still
+   open until it runs on the iPhone 11.
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
    signals enough for the probe and Bionic.
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
