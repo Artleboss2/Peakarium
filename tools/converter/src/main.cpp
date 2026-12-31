@@ -82,6 +82,21 @@ void print_report(const Options& options, const peakarium::Analysis& analysis,
         std::cout << "  \"load_segments\": " << analysis.elf.loads.size() << ",\n";
         std::cout << "  \"function_ranges\": " << analysis.function_ranges.size() << ",\n";
         std::cout << "  \"x18_uses\": " << analysis.x18_uses << ",\n";
+        std::cout << "  \"first_x18\": ";
+        if (analysis.x18_uses != 0) {
+            std::cout << analysis.first_x18;
+        } else {
+            std::cout << "null";
+        }
+        std::cout << ",\n";
+        std::cout << "  \"sve_sme_instructions\": " << analysis.sve_sme_instructions << ",\n";
+        std::cout << "  \"first_sve_sme\": ";
+        if (analysis.sve_sme_instructions != 0) {
+            std::cout << analysis.first_sve_sme;
+        } else {
+            std::cout << "null";
+        }
+        std::cout << ",\n";
         std::cout << "  \"rewrites\": {\"tp_read\": " << analysis.tp_reads
                   << ", \"tp_write\": " << analysis.tp_writes << ", \"svc\": " << analysis.svcs
                   << ", \"nop_read\": " << analysis.nop_reads << "},\n";
@@ -115,8 +130,13 @@ void print_report(const Options& options, const peakarium::Analysis& analysis,
     std::cout << "rewrites    tp_read=" << analysis.tp_reads
               << " tp_write=" << analysis.tp_writes << " svc=" << analysis.svcs
               << " nop_read=" << analysis.nop_reads << "\n";
-    std::cout << "x18         " << analysis.x18_uses << " uses"
+    std::cout << "x18         " << analysis.x18_uses
+              << (analysis.x18_uses == 1 ? " use" : " uses")
               << (analysis.x18_uses != 0 ? " (refused, not rewritten)" : "") << "\n";
+    std::cout << "sve/sme     " << analysis.sve_sme_instructions
+              << (analysis.sve_sme_instructions == 1 ? " instruction" : " instructions")
+              << (analysis.sve_sme_instructions != 0 ? " (refused, unsupported on A13)" : "")
+              << "\n";
     if (converted) {
         std::cout << "output      " << output_path << " (" << output_bytes << " bytes)\n";
     }
@@ -128,7 +148,12 @@ void print_report(const Options& options, const peakarium::Analysis& analysis,
             std::cout << "  - " << reason << "\n";
         }
     }
-    std::cout << "limits      x18 uses are refused but not rewritten yet\n";
+    if (analysis.x18_uses != 0) {
+        std::cout << "limits      x18 uses are refused but not rewritten yet\n";
+    }
+    if (analysis.sve_sme_instructions != 0) {
+        std::cout << "limits      SVE/SME instructions are refused, not supported on the A13\n";
+    }
 }
 
 }  // namespace
