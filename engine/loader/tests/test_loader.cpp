@@ -75,6 +75,24 @@ void append_u64(std::vector<uint8_t>& out, uint64_t value) {
 void append_i64(std::vector<uint8_t>& out, int64_t value) {
   append_u64(out, static_cast<uint64_t>(value));
 }
+void append_sleb128(std::vector<uint8_t>& out, int64_t value) {
+  for (;;) {
+    const uint8_t byte = static_cast<uint8_t>(value & 0x7f);
+    const int64_t next = value >> 7;
+    const bool sign = (byte & 0x40) != 0;
+    if ((next == 0 && !sign) || (next == -1 && sign)) {
+      out.push_back(byte);
+      return;
+    }
+    out.push_back(static_cast<uint8_t>(byte | 0x80));
+    value = next;
+  }
+}
+std::vector<uint8_t> make_aps2(const std::vector<int64_t>& values) {
+  std::vector<uint8_t> out = {'A', 'P', 'S', '2'};
+  for (int64_t value : values) append_sleb128(out, value);
+  return out;
+}
 
 uint64_t align_up(uint64_t value, uint64_t alignment) {
   return (value + alignment - 1) & ~(alignment - 1);
@@ -278,6 +296,7 @@ struct ElfSpec {
   std::vector<RelocDef> rela;
   std::vector<RelocDef> jmprel;
   std::vector<RelrDef> relr;
+  std::vector<uint8_t> aps2;
   std::vector<uint64_t> init_array;
   uint64_t init_vaddr = 0;
   bool use_gnu_hash = true;
@@ -583,6 +602,7 @@ void build_elf_pages(const ElfSpec& spec, std::vector<uint8_t>& rx, std::vector<
   const uint64_t rela_addr = rela_bytes.empty() ? 0 : alloc(rela_bytes);
   const uint64_t jmprel_addr = jmprel_bytes.empty() ? 0 : alloc(jmprel_bytes);
   const uint64_t relr_addr = relr_bytes.empty() ? 0 : alloc(relr_bytes);
+  const uint64_t aps2_addr = spec.aps2.empty() ? 0 : alloc(spec.aps2);
 
   // Dynamic table in RW at guest 0x4000.
   std::vector<std::pair<int64_t, uint64_t>> tags;
@@ -608,6 +628,10 @@ void build_elf_pages(const ElfSpec& spec, std::vector<uint8_t>& rx, std::vector<
     tags.push_back({36, relr_addr});
     tags.push_back({35, relr_bytes.size()});
     tags.push_back({37, 8});
+  }
+  if (!spec.aps2.empty()) {
+    tags.push_back({0x60000011LL, aps2_addr});
+    tags.push_back({0x60000012LL, spec.aps2.size()});
   }
   if (spec.init_vaddr != 0) tags.push_back({12, spec.init_vaddr});
   if (!spec.init_array.empty()) {
@@ -945,12 +969,31 @@ void test_elf_versioning_and_errors() {
 
   // Unsupported / malformed ELF features.
   {
-    ElfSpec bad = base_spec("libaps2.so");
-    bad.extra_dynamic = {{0x60000011LL, 0x5000}, {0x60000012LL, 8}};
+    ElfSpec bad = base_spec("libandroidrel.so");
+    bad.extra_dynamic = {{0x6000000fLL, 0x5000}, {0x60000010LL, 8}};
     bad.rela.clear();
     ElfContainer bc = make_elf_container(bad);
-    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); }, "APS2",
-                        "APS2 packed relocations refused");
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "Android REL packed relocations are not supported",
+                        "DT_ANDROID_REL refused");
+  }
+  {
+    ElfSpec bad = base_spec("libandroidrelr.so");
+    bad.extra_dynamic = {{0x6fffe000LL, 0x5000}, {0x6fffe001LL, 8}};
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "Android RELR tags are not supported",
+                        "DT_ANDROID_RELR refused");
+  }
+  {
+    ElfSpec bad = base_spec("libaps2sizeless.so");
+    bad.extra_dynamic = {{0x60000011LL, 0x5000}};
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "DT_ANDROID_RELA is set but DT_ANDROID_RELASZ is missing",
+                        "DT_ANDROID_RELA without size refused");
   }
   {
     ElfSpec bad = base_spec("libtextrel.so");
@@ -1085,6 +1128,205 @@ void test_relocations_and_copy() {
         (void)g;
       },
       "unsupported relocation type 9999", "unknown relocation type");
+}
+
+void test_aps2_packed_relocations() {
+  constexpr int64_t kRelative = 1027;
+  constexpr int64_t kAbs64 = 257;
+  constexpr int64_t kGlobDat = 1025;
+  constexpr int64_t kSymF = int64_t(1) << 32;
+  ElfSpec spec;
+  spec.soname = "libaps2.so";
+  spec.symbols = {sym_func("f", kFn1)};
+  // Thirteen relocations in seven groups covering APS2 flag combinations,
+  // including the common lld patterns 11 and 9:
+  // group 1: grouped info/offset/addend; group 2: per-relocation addend
+  // carried from group 1; group 3: no addend resets it to zero;
+  // group 4: grouped offset/addend with per-relocation info;
+  // group 5: negative offset delta; group 6: flags 11 (grouped info/offset,
+  // per-relocation addend); group 7: flags 9 (grouped info, per-relocation
+  // offset/addend).
+  spec.aps2 = make_aps2({
+      13, 0x5000,
+      // group 1: 2 relocations, all fields grouped, addend 0x100.
+      2, 15, 0x10, kRelative, 0x100,
+      // group 2: per-relocation offset/info/addend delta; addend starts at 0x100.
+      2, 8,
+      0x20, kSymF | kAbs64, -0x40,
+      0x08, kRelative, -0xC0,
+      // group 3: no addend flag, addend resets to 0.
+      2, 0,
+      0x08, kSymF | kGlobDat,
+      0x08, kRelative,
+      // group 4: grouped offset delta 8, grouped addend +0x30, per-reloc info.
+      2, 14, 0x08, 0x30,
+      kRelative,
+      kRelative,
+      // group 5: negative offset delta back to 0x5060, no addend.
+      1, 2, -8,
+      kRelative,
+      // group 6: flags 11, grouped info and offset delta, per-relocation addend.
+      2, 11, 0x18, kRelative,
+      0x10,
+      0x20,
+      // group 7: flags 9, grouped info, per-relocation offset and addend.
+      2, 9, kRelative,
+      0x08, -0x10,
+      0x08, -0x20,
+  });
+  // Linkers may leave zero padding after the last relocation group.
+  spec.aps2.push_back(0);
+  spec.aps2.push_back(0);
+  spec.aps2.push_back(0);
+
+  ElfContainer container = make_elf_container(spec);
+  const GuestImage parsed = GuestImage::parse(container.storage->image, "libaps2.so");
+  expect(parsed.tables().android_rela_vaddr != 0, "APS2 table address parsed");
+  expect(parsed.tables().android_rela_size == spec.aps2.size(), "APS2 table size parsed");
+  LoadGroup group({input_for(container, "libaps2.so")});
+  const uint64_t base = container.storage->image.guest_base();
+  expect(read_guest_literal(container, 0x5010) == base + 0x100, "APS2 grouped relative 0");
+  expect(read_guest_literal(container, 0x5020) == base + 0x100, "APS2 grouped relative 1");
+  expect(read_guest_literal(container, 0x5040) == base + kFn1 + 0xC0,
+         "APS2 per-reloc addend carried into ABS64");
+  expect(read_guest_literal(container, 0x5048) == base, "APS2 per-reloc addend relative");
+  expect(read_guest_literal(container, 0x5050) == base + kFn1,
+         "APS2 GLOB_DAT after addend reset");
+  expect(read_guest_literal(container, 0x5058) == base, "APS2 relative after addend reset");
+  expect(read_guest_literal(container, 0x5068) == base + 0x30, "APS2 grouped addend");
+  expect(read_guest_literal(container, 0x5060) == base, "APS2 negative offset delta overwrite");
+  expect(read_guest_literal(container, 0x5078) == base + 0x10,
+         "APS2 flags 11 grouped info/offset with per-reloc addend");
+  expect(read_guest_literal(container, 0x5090) == base + 0x30,
+         "APS2 flags 11 second addend delta");
+  expect(read_guest_literal(container, 0x5098) == base + 0x20,
+         "APS2 flags 9 grouped info with per-reloc offset/addend");
+  expect(read_guest_literal(container, 0x50A0) == base, "APS2 flags 9 addend reset");
+  const RelocationStats& stats = group.relocation_stats();
+  expect(stats.aps2 == 13, "APS2 relocation stat");
+  expect(stats.relative == 11, "APS2 relative stat");
+  expect(stats.abs64 == 1, "APS2 abs64 stat");
+  expect(stats.glob_dat == 1, "APS2 glob_dat stat");
+
+  // Initial offset zero: the first relocation offset comes from the first delta.
+  ElfSpec zero_offset;
+  zero_offset.soname = "libaps2zero.so";
+  zero_offset.symbols = {sym_func("f")};
+  zero_offset.aps2 = make_aps2({1, 0, 1, 11, 0x5000, kRelative, 0x20});
+  ElfContainer zero_container = make_elf_container(zero_offset);
+  LoadGroup zero_group({input_for(zero_container, "libaps2zero.so")});
+  expect(read_guest_literal(zero_container, 0x5000) ==
+             zero_container.storage->image.guest_base() + 0x20,
+         "APS2 initial offset zero");
+  expect(zero_group.relocation_stats().aps2 == 1, "APS2 zero initial offset stat");
+
+  // An APS2 table may validly contain zero relocations.
+  ElfSpec empty;
+  empty.soname = "libaps2empty.so";
+  empty.symbols = {sym_func("f")};
+  empty.aps2 = make_aps2({0, 0});
+  ElfContainer empty_container = make_elf_container(empty);
+  LoadGroup empty_group({input_for(empty_container, "libaps2empty.so")});
+  expect(empty_group.relocation_stats().aps2 == 0, "empty APS2 stat");
+
+  auto expect_bad = [](const std::vector<uint8_t>& table, const std::string& needle,
+                       const std::string& label) {
+    ElfSpec bad = base_spec("libbadaps2.so");
+    bad.aps2 = table;
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error(
+        [&] {
+          LoadGroup g({input_for(bc, "libbadaps2.so")});
+          (void)g;
+        },
+        needle, label);
+  };
+  expect_bad({'A', 'P', 'S', '1', 0}, "bad APS2 signature", "APS2 bad signature");
+  expect_bad({'A', 'P', 'S', '2'}, "truncated SLEB128 value", "APS2 short table");
+  expect_bad(make_aps2({3, 0x5000}), "truncated SLEB128 value", "APS2 truncated group");
+  expect_bad(make_aps2({-1}), "negative relocation count", "APS2 negative count");
+  expect_bad(make_aps2({16LL * 1024 * 1024 + 1}), "unreasonably large relocation count",
+             "APS2 relocation count cap");
+  expect_bad(make_aps2({1, 0x5000, 0, 0}), "invalid group size", "APS2 zero group size");
+  expect_bad(make_aps2({1, 0x5000, 2, 0, 0, kRelative}), "group size exceeds relocation count",
+             "APS2 oversized group");
+  expect_bad(make_aps2({1, 0x5000, 1, 16}), "invalid group flags", "APS2 bad flags");
+  expect_bad(make_aps2({1, 0x5000, 1, 4, 8}), "grouped addend without addend flag",
+             "APS2 grouped addend without has-addend");
+  expect_bad(make_aps2({1, 0, 1, 0, -1, kRelative}), "relocation offset overflows",
+             "APS2 offset underflow");
+  expect_bad(make_aps2({2, 0x5000, 1, 8, 0, kRelative, 9223372036854775807LL, 1, 8, 0,
+                        kRelative, 1}),
+             "relocation addend overflows", "APS2 addend overflow");
+  expect_bad(make_aps2({1, 0x5000, 1, 0, 0, (99LL << 32) | kAbs64}),
+             "outside the dynamic symbol table", "APS2 bad symbol index");
+  expect_bad(make_aps2({1, 0x3000, 1, 2, 0, kRelative}), "RX pages are never patched",
+             "APS2 RX target refused");
+  {
+    std::vector<uint8_t> too_long = {'A', 'P', 'S', '2'};
+    for (int i = 0; i < 10; ++i) too_long.push_back(0x80);
+    expect_bad(too_long, "SLEB128 value is too long", "APS2 SLEB128 too long");
+  }
+  {
+    std::vector<uint8_t> overflow = {'A', 'P', 'S', '2'};
+    for (int i = 0; i < 9; ++i) overflow.push_back(0x80);
+    overflow.push_back(0x01);
+    expect_bad(overflow, "SLEB128 value overflows 64 bits", "APS2 SLEB128 overflow");
+  }
+  {
+    ElfSpec bad = base_spec("libaps2nosize.so");
+    bad.extra_dynamic = {{0x60000012LL, 8}};
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "DT_ANDROID_RELASZ is set but DT_ANDROID_RELA is missing",
+                        "APS2 size without table refused");
+  }
+  {
+    ElfSpec bad = base_spec("libaps2short.so");
+    bad.extra_dynamic = {{0x60000011LL, 0x5000}, {0x60000012LL, 3}};
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "too small for APS2", "APS2 size below header refused");
+  }
+  {
+    ElfSpec bad = base_spec("libaps2zerosize.so");
+    bad.extra_dynamic = {{0x60000011LL, 0x5000}, {0x60000012LL, 0}};
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error([&] { (void)GuestImage::parse(bc.storage->image, ""); },
+                        "DT_ANDROID_RELA is set but DT_ANDROID_RELASZ is missing",
+                        "APS2 zero size refused");
+  }
+  {
+    ElfSpec bad = base_spec("libaps2outside.so");
+    bad.extra_dynamic = {{0x60000011LL, 0x9000}, {0x60000012LL, 8}};
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error(
+        [&] {
+          LoadGroup g({input_for(bc, "libaps2outside.so")});
+          (void)g;
+        },
+        "DT_ANDROID_RELA", "APS2 table outside guest segments");
+  }
+  {
+    // A malformed later group is rejected by the validation pass before the
+    // first relocation writes anything.
+    ElfSpec bad = base_spec("libaps2late.so");
+    bad.aps2 = make_aps2({2, 0x5000, 1, 8, 0, kRelative, 0x10, 1, 16});
+    bad.rela.clear();
+    ElfContainer bc = make_elf_container(bad);
+    expect_loader_error(
+        [&] {
+          LoadGroup g({input_for(bc, "libaps2late.so")});
+          (void)g;
+        },
+        "invalid group flags", "APS2 late malformed group refused");
+    expect(read_guest_literal(bc, 0x5000) == 0,
+           "APS2 malformed table writes nothing during validation");
+  }
 }
 
 void test_relr_tls_and_ifunc() {
@@ -1392,6 +1634,7 @@ int main() {
   test_elf_versioning_and_errors();
   test_non_default_visibility_and_protected_binding();
   test_relocations_and_copy();
+  test_aps2_packed_relocations();
   test_relr_tls_and_ifunc();
   test_errors_and_weak_symbols();
   test_dependencies_init_and_scope();
