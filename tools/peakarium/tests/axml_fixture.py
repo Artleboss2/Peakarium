@@ -10,6 +10,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 NO_INDEX = 0xFFFFFFFF
 
 _TYPE_STRING = 0x03
+_TYPE_REFERENCE = 0x01
 _TYPE_INT_DEC = 0x10
 _TYPE_INT_HEX = 0x11
 _TYPE_INT_BOOLEAN = 0x12
@@ -168,7 +169,9 @@ class Document:
                 data = raw
             else:
                 raw = NO_INDEX
-                if attr.kind == "int":
+                if attr.kind == "reference":
+                    value_type, data = _TYPE_REFERENCE, int(attr.value)
+                elif attr.kind == "int":
                     value_type, data = _TYPE_INT_DEC, int(attr.value)
                 elif attr.kind == "hex":
                     value_type, data = _TYPE_INT_HEX, int(attr.value)
@@ -207,7 +210,7 @@ def build_manifest(
     *,
     utf16: bool = False,
     obfuscate_version_code: bool = False,
-    label: str = "Probe",
+    label: str | int = "Probe",
     use_alias: bool = False,
 ) -> bytes:
     """A manifest shaped like a native game APK."""
@@ -262,7 +265,11 @@ def build_manifest(
             Node(
                 "application",
                 [
-                    android("label", label),
+                    (
+                        android("label", label, "reference")
+                        if isinstance(label, int)
+                        else android("label", label)
+                    ),
                     android("extractNativeLibs", False, "bool"),
                     android("hasCode", False, "bool"),
                 ],
