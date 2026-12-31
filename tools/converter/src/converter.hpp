@@ -67,6 +67,8 @@ struct Analysis {
     uint64_t tp_writes = 0;
     uint64_t svcs = 0;
     uint64_t nop_reads = 0;
+    uint64_t x18_uses = 0;
+    uint64_t first_x18 = 0;
 
     bool ok() const { return elf.reasons.empty(); }
 };
