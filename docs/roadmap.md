@@ -33,9 +33,10 @@ tests). It reads an AArch64 `ET_DYN` shared object, finds function ranges in
 `.eh_frame` and the symbol tables, rewrites every `mrs`/`msr TPIDR_EL0` and
 `svc #0` into per-site islands in a separate RX segment, refuses text
 relocations, malformed metadata, unsupported `svc` immediates, missing
-function ranges and any baseline A64 `x18` general-register use (counted,
-not rewritten yet) with all reasons at once, and writes the Mach-O dylib
-container v0 (`docs/container-format.md`). It is tested on this machine,
+function ranges, any baseline A64 `x18` general-register use (counted, not
+rewritten yet) and SVE/SME instructions (not supported on the A13) with all
+reasons at once, and writes the Mach-O dylib container v0
+(`docs/container-format.md`). It is tested on this machine,
 including two real clang/ld.lld fixtures and a real `x18` fixture; it has not
 been loaded on the iPhone yet. Still missing: `x18` rewriting, the signing
 gate, loader v0, syscall layer v0, guest system v0, and the probe pipeline.
@@ -45,8 +46,8 @@ Work:
 1. Converter v0 (native tool): read ELF arm64, rewrite `TPIDR_EL0`, `svc`,
    `x18`, align to 16 KiB, write Mach-O dylib containers; refuse the rest
    with reasons. Unit tests on small assembled fixtures for each rewrite and
-   each refusal. Done for `TPIDR_EL0`, `svc #0` and `x18` detection/refusal;
-   `x18` rewriting is next.
+   each refusal. Done for `TPIDR_EL0`, `svc #0` and `x18` detection/refusal
+   (SVE/SME words are refused as unsupported); `x18` rewriting is next.
 2. Signing gate: build the probe IPA, install with Sideloadly on the iPhone
    11, confirm the app loads a converted container from `Frameworks/` with
    no JIT and no certificate import. If Sideloadly does not re-sign nested
