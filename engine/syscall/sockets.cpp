@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Sockets v0: host BSD sockets behind Linux AArch64 descriptors. Stream and
 // datagram sockets for AF_INET/AF_INET6, AF_UNIX socketpair, address/option
-// conversion, and non-blocking descriptor flags. sendmsg, recvmsg, poll/select
-// and AF_UNIX pathname bind/connect are not part of v0.
+// conversion, non-blocking descriptor flags, and sendmsg/recvmsg with iovecs
+// and optional addresses (no ancillary control data). AF_UNIX pathname
+// bind/connect and destinations are not part of v0; polling lives in poll.cpp.
 
 #include "internal.hpp"
 
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -22,6 +24,7 @@
 #include <netinet/tcp.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace peakarium::syscall {
 namespace {
@@ -109,7 +112,8 @@ int host_send_flags(std::uint32_t flags, bool receiving, bool& valid) {
     std::uint32_t allowed = linux_abi::kMsgOob | linux_abi::kMsgPeek |
                             linux_abi::kMsgDontroute | linux_abi::kMsgDontwait;
     if (receiving) {
-        allowed |= linux_abi::kMsgTrunc | linux_abi::kMsgWaitall | linux_abi::kMsgEor;
+        allowed |= linux_abi::kMsgTrunc | linux_abi::kMsgWaitall | linux_abi::kMsgEor |
+                   linux_abi::kMsgCmsgCloexec;
         if ((flags & linux_abi::kMsgTrunc) != 0) host |= MSG_TRUNC;
         if ((flags & linux_abi::kMsgWaitall) != 0) host |= MSG_WAITALL;
     } else {
@@ -131,6 +135,53 @@ std::int64_t validate_guest_buffer(std::uint64_t address, std::size_t& count) {
         return -linux_abi::kEfault;
     }
     if (count > 0x7ffff000ULL) count = 0x7ffff000ULL;
+    return 0;
+}
+
+std::uint32_t guest_msg_flags_from_host(int host_flags) {
+    std::uint32_t guest = 0;
+    if ((host_flags & MSG_OOB) != 0) guest |= linux_abi::kMsgOob;
+    if ((host_flags & MSG_TRUNC) != 0) guest |= linux_abi::kMsgTrunc;
+#ifdef MSG_EOR
+    if ((host_flags & MSG_EOR) != 0) guest |= linux_abi::kMsgEor;
+#endif
+#ifdef MSG_CTRUNC
+    if ((host_flags & MSG_CTRUNC) != 0) guest |= linux_abi::kMsgCtrunc;
+#endif
+    return guest;
+}
+
+std::int64_t read_guest_iov(std::uint64_t iov_address, std::uint64_t iovlen,
+                            std::vector<struct iovec>& host_iovs) {
+    if (iovlen > linux_abi::kUioMaxIov) return -linux_abi::kEmsgsize;
+    const std::size_t count = static_cast<std::size_t>(iovlen);
+    host_iovs.clear();
+    host_iovs.resize(count);
+    if (count == 0) return 0;
+    if (iov_address == 0) return -linux_abi::kEfault;
+    std::vector<linux_abi::LinuxIovec> guest_iovs(count);
+    const std::int64_t read_error =
+        read_guest_bytes(iov_address, guest_iovs.data(), count * sizeof(linux_abi::LinuxIovec));
+    if (read_error != 0) return read_error;
+    std::uint64_t remaining = 0x7ffff000ULL;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& guest = guest_iovs[i];
+        if (guest.iov_len > 0 &&
+            (guest.iov_base == 0 || guest.iov_len > UINT64_MAX - guest.iov_base)) {
+            return -linux_abi::kEfault;
+        }
+        if (guest.iov_len > static_cast<std::uint64_t>(
+                                std::numeric_limits<std::size_t>::max())) {
+            return -linux_abi::kEmsgsize;
+        }
+        const std::uint64_t length = std::min<std::uint64_t>(guest.iov_len, remaining);
+        remaining -= length;
+        host_iovs[i].iov_base =
+            length == 0
+                ? nullptr
+                : reinterpret_cast<void*>(static_cast<std::uintptr_t>(guest.iov_base));
+        host_iovs[i].iov_len = static_cast<std::size_t>(length);
+    }
     return 0;
 }
 
@@ -516,6 +567,112 @@ std::int64_t do_setsockopt(Impl& impl, int fd, int level, int name,
     return 0;
 }
 
+std::int64_t do_sendmsg(Impl& impl, const std::uint64_t* args) {
+    const int fd = static_cast<std::int32_t>(args[0]);
+    std::shared_ptr<OpenFile> file;
+    std::int64_t error = resolve_socket(impl, fd, file);
+    if (error != 0) return error;
+    const std::uint32_t flags = static_cast<std::uint32_t>(args[2]);
+    bool flags_valid = true;
+    int host_flags = host_send_flags(flags, false, flags_valid);
+    if (!flags_valid) return -linux_abi::kEinval;
+    if (args[1] == 0) return -linux_abi::kEfault;
+    linux_abi::LinuxMsghdr header{};
+    error = read_guest(args[1], header);
+    if (error != 0) return error;
+    if (header.msg_controllen != 0) {
+        if (header.msg_control == 0) return -linux_abi::kEfault;
+        return -linux_abi::kEnosys;
+    }
+    std::vector<struct iovec> host_iovs;
+    error = read_guest_iov(header.msg_iov, header.msg_iovlen, host_iovs);
+    if (error != 0) return error;
+    sockaddr_storage destination{};
+    socklen_t destination_length = 0;
+    int guest_family = 0;
+    // Linux treats a non-null msg_name with msg_namelen == 0 as no
+    // destination and lets the protocol decide (connected sends succeed).
+    const bool want_destination = header.msg_name != 0 && header.msg_namelen != 0;
+    if (want_destination) {
+        error = guest_to_host_address(header.msg_name, header.msg_namelen, destination,
+                                      destination_length, guest_family);
+        if (error != 0) return error;
+        if (guest_family == linux_abi::kAfUnix) return -linux_abi::kEnosys;
+    }
+#ifdef MSG_NOSIGNAL
+    // Signals are not delivered yet: never let a broken peer raise host
+    // SIGPIPE from a guest send, even when the guest did not ask for
+    // MSG_NOSIGNAL. The error is still returned as -EPIPE.
+    host_flags |= MSG_NOSIGNAL;
+#endif
+    struct msghdr host{};
+    host.msg_name = want_destination ? reinterpret_cast<void*>(&destination) : nullptr;
+    host.msg_namelen =
+        want_destination ? static_cast<decltype(host.msg_namelen)>(destination_length) : 0;
+    host.msg_iov = host_iovs.empty() ? nullptr : host_iovs.data();
+    host.msg_iovlen = static_cast<decltype(host.msg_iovlen)>(host_iovs.size());
+    host.msg_control = nullptr;
+    host.msg_controllen = 0;
+    host.msg_flags = 0;
+    const ssize_t result = ::sendmsg(file->host_fd, &host, host_flags);
+    if (result < 0) return fail_host_errno(errno);
+    return static_cast<std::int64_t>(result);
+}
+
+std::int64_t do_recvmsg(Impl& impl, const std::uint64_t* args) {
+    const int fd = static_cast<std::int32_t>(args[0]);
+    std::shared_ptr<OpenFile> file;
+    std::int64_t error = resolve_socket(impl, fd, file);
+    if (error != 0) return error;
+    const std::uint32_t flags = static_cast<std::uint32_t>(args[2]);
+    bool flags_valid = true;
+    const int host_flags = host_send_flags(flags, true, flags_valid);
+    if (!flags_valid) return -linux_abi::kEinval;
+    if (args[1] == 0) return -linux_abi::kEfault;
+    linux_abi::LinuxMsghdr header{};
+    error = read_guest(args[1], header);
+    if (error != 0) return error;
+    std::vector<struct iovec> host_iovs;
+    error = read_guest_iov(header.msg_iov, header.msg_iovlen, host_iovs);
+    if (error != 0) return error;
+    const bool want_name = header.msg_name != 0;
+    const std::uint32_t name_capacity = header.msg_namelen;
+    sockaddr_storage source{};
+    struct msghdr host{};
+    host.msg_name = want_name ? reinterpret_cast<void*>(&source) : nullptr;
+    host.msg_namelen = want_name ? static_cast<decltype(host.msg_namelen)>(sizeof(source)) : 0;
+    host.msg_iov = host_iovs.empty() ? nullptr : host_iovs.data();
+    host.msg_iovlen = static_cast<decltype(host.msg_iovlen)>(host_iovs.size());
+    host.msg_control = nullptr;
+    host.msg_controllen = 0;
+    host.msg_flags = 0;
+    const ssize_t result = ::recvmsg(file->host_fd, &host, host_flags);
+    if (result < 0) return fail_host_errno(errno);
+    if (want_name) {
+        std::array<unsigned char, kSockaddrMax> address_bytes{};
+        std::uint32_t actual_length = 0;
+        const std::size_t copy_capacity =
+            std::min<std::size_t>(name_capacity, address_bytes.size());
+        error = host_to_guest_address(reinterpret_cast<const sockaddr*>(&source),
+                                      static_cast<socklen_t>(host.msg_namelen),
+                                      address_bytes.data(), copy_capacity, actual_length);
+        if (error != 0) return error;
+        const std::size_t copy_length =
+            std::min<std::size_t>(name_capacity, actual_length);
+        error = write_guest_bytes(header.msg_name, address_bytes.data(), copy_length);
+        if (error != 0) return error;
+        header.msg_namelen = actual_length;
+    }
+    // Ancillary control data is not implemented: the receive buffer is
+    // ignored and no control bytes are reported.
+    header.msg_controllen = 0;
+    header.msg_flags =
+        static_cast<std::int32_t>(guest_msg_flags_from_host(host.msg_flags));
+    error = write_guest(args[1], header);
+    if (error != 0) return error;
+    return static_cast<std::int64_t>(result);
+}
+
 }  // namespace
 
 std::int64_t Impl::handle_sockets(std::uint64_t number, const std::uint64_t* args) {
@@ -823,6 +980,9 @@ std::int64_t Impl::handle_sockets(std::uint64_t number, const std::uint64_t* arg
                              static_cast<std::int32_t>(args[1]),
                              static_cast<std::int32_t>(args[2]), args[3], args[4]);
     }
+
+    if (number == linux_abi::kSysSendmsg) return do_sendmsg(*this, args);
+    if (number == linux_abi::kSysRecvmsg) return do_recvmsg(*this, args);
 
     return -linux_abi::kEnosys;
 }
