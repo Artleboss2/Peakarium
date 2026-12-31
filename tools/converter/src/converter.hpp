@@ -69,6 +69,8 @@ struct Analysis {
     uint64_t nop_reads = 0;
     uint64_t x18_uses = 0;
     uint64_t first_x18 = 0;
+    uint64_t sve_sme_instructions = 0;
+    uint64_t first_sve_sme = 0;
 
     bool ok() const { return elf.reasons.empty(); }
 };
