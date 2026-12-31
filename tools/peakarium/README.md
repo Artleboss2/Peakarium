@@ -3,6 +3,12 @@
 Build-time tools that run on the computer, never on the iPhone.
 Python 3 standard library only.
 
+<p align="center">
+  <img src="../../docs/images/cli-flow.svg" alt="peakarium CLI flows: inspect reads an APK, signing-gate converts the probe fixture and stages an unsigned test IPA" width="100%">
+</p>
+
+`app.apk → inspect → manifest and native facts` · `libprobe.so + Peakarium.app → signing-gate → Peakarium-signing-gate.ipa`
+
 ## Commands
 
 ```sh
