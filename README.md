@@ -87,6 +87,7 @@ the shell showing the Peakarium home screen.
 - [`docs/roadmap.md`](docs/roadmap.md) — milestones M0 → M4 and their iPhone checks
 - [`docs/container-format.md`](docs/container-format.md) — Mach-O container layout and island format
 - [`docs/building.md`](docs/building.md) — Mac setup with Xcode, xtool and Sideloadly
+- [`docs/ui-preview.html`](docs/ui-preview.html) — interactive preview of the home screen states before building
 - [`tools/converter/README.md`](tools/converter/README.md) — converter v0 pipeline, rewrites and refusals
 - [`Tests/PeakariumCoreTests/README.md`](Tests/PeakariumCoreTests/README.md) — manifest test graph
 
