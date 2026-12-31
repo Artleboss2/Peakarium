@@ -1,0 +1,111 @@
+# Roadmap
+
+Each milestone ends with a check on the iPhone 11. A crash or a black screen
+is a failure, not a rough edge.
+
+## Milestone 0 - Foundation (this tree)
+
+What exists now:
+
+- the Kernarium tree is removed; the repository is Peakarium only;
+- the xtool SwiftPM app shell sources for one IPA: brand home screen and
+  icon, with three states (no app, ready app, incompatible manifest);
+- `PeakariumCore` manifest model with tests;
+- `peakarium inspect`: reads binary `AndroidManifest.xml` (UTF-8 and UTF-16
+  pools, obfuscated attribute names by resource ID), SDK levels, permissions,
+  features, launcher, ABIs, arm64 libraries, assets; CLI with text and JSON
+  output and tests;
+- these specifications and the Mac build guide.
+
+Checks: the Python tests and the `PeakariumCore` tests pass here; on the
+Mac, the shell builds with xtool and opens on the iPhone 11 after Sideloadly
+signs it. It shows "Aucune application embarquée".
+
+## Milestone 1 - Probe: converted native code on iPhone
+
+Goal: prove the whole chain on the smallest possible native app before adding
+Android breadth. A self-built "Peakarium Probe" (NDK, arm64, no Java logic)
+draws a rotating colored triangle with OpenGL ES 2, plays a short tone, logs
+one line, and reacts to touch.
+
+Work:
+
+1. Converter v0 (native tool): read ELF arm64, rewrite `TPIDR_EL0`, `svc`,
+   `x18`, align to 16 KiB, write Mach-O dylib containers; refuse the rest
+   with reasons. Unit tests on small assembled fixtures for each rewrite and
+   each refusal.
+2. Signing gate: build the probe IPA, install with Sideloadly on the iPhone
+   11, confirm the app loads a converted container from `Frameworks/` with
+   no JIT and no certificate import. If Sideloadly does not re-sign nested
+   dylibs correctly, fix the packaging before writing more code.
+3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
+   signals enough for the probe and Bionic.
+4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
+   ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
+   stub for the tone.
+5. `peakarium build`: convert, stage, package the probe IPA.
+
+Checks on the iPhone 11:
+
+- IPA installs with Sideloadly; opens with no helper, no debugger, no extra
+  entitlement;
+- triangle renders at 60 fps, touch changes a color, tone plays;
+- 5 minutes without a crash; host memory and temperature reported.
+
+Stop condition: if any part of the chain cannot work without JIT or extra
+setup, record it and redesign before milestone 2.
+
+## Milestone 2 - Unity IL2CPP host
+
+Goal: a self-built Unity IL2CPP project (2D scene, sprite, touch input,
+sound) runs.
+
+Work:
+
+- mini-JVM: `JNIEnv`, class registry, Unity player/activity stand-ins, native
+  method registration, exceptions;
+- `NativeActivity`/activity lifecycle, input channel, orientation;
+- OpenGL ES through ANGLE and/or Vulkan through MoltenVK, chosen per app;
+- audio through AAudio/OpenSL ES and `AVAudioEngine`;
+- assets through `AAssetManager`; file storage mapping;
+- build tool resolves label and icon from `resources.arsc`; split APK support
+  if the target needs it.
+
+Checks: the sample starts, draws, accepts touch, plays sound at 60 fps for
+10 minutes on the iPhone 11.
+
+## Milestone 3 - Brawl Stars
+
+Goal: build an IPA from the Brawl Stars APK and reach the acceptance target in
+`docs/product.md`.
+
+Work, driven by observed failures rather than guesses:
+
+- complete the NDK surface the game links against (networking, crypto, zip,
+  media if needed);
+- converter coverage for every library in the APK; each refusal fixed or
+  reported;
+- login path without Google Play services; web content if the game requires
+  it;
+- performance: frame pacing, shader compile stalls, startup time, memory
+  ceiling under the free-profile limit;
+- diagnostics: one report per failure with library and symbol names.
+
+Checks on the iPhone 11:
+
+- installs with Sideloadly, starts, reaches a real match;
+- at least 30 fps sustained in a match; measure and keep the numbers in the
+  milestone report (not in tracked docs);
+- touch, sound, network work; 15-minute session without a crash.
+
+If an integrity check or anti-cheat refuses the environment, Peakarium stops
+there and reports it. No bypass.
+
+## Milestone 4 - Peak
+
+- start time and idle memory reduced; shader cache prepared during launch;
+- overlay: frame rate, Quit, orientation, logs;
+- crash screen with a readable report and a feedback export;
+- polish of the home screen and of the existing app icon (the Andarium look
+  the author liked, rebuilt for Peakarium);
+- second game as a portability check.
