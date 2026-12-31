@@ -175,9 +175,29 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   descriptors return their virtual paths; standard descriptors 0/1/2 return
   `/dev/stdin`, `/dev/stdout`, `/dev/stderr`); existing non-symlinks return
   `-EINVAL`, host symlinks return `-ENOSYS`, and other `/proc` entries stay
-  missing. Sockets and real signal delivery return `-ENOSYS` through the
-  unsupported dispatcher and are counted; symlinks are never followed in
-  guest mounts.
+  missing. Sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets
+  over host BSD sockets (`socket`, `bind`, `listen`, `accept`/`accept4`,
+  `connect`, `sendto`, `recvfrom`, `getsockname`, `getpeername`,
+  `setsockopt`, `getsockopt`, `shutdown`, plus `read`/`write` and
+  `O_NONBLOCK` through `fcntl`) and AF_UNIX `socketpair`. The option subset
+  is `SO_REUSEADDR`, `SO_TYPE`, `SO_ERROR`, `SO_BROADCAST`,
+  `SO_SNDBUF`/`SO_RCVBUF`, `SO_KEEPALIVE`, `SO_LINGER`, `SO_REUSEPORT`,
+  `SO_RCVTIMEO`/`SO_SNDTIMEO`, `IP_TOS`/`IP_TTL`, `IPV6_V6ONLY`,
+  `TCP_NODELAY`, `TCP_MAXSEG` and `TCP_KEEPIDLE`/`KEEPINTVL`/`KEEPCNT`
+  where the host provides them; other options return `-ENOPROTOOPT` and
+  unknown levels return `-EOPNOTSUPP`. Message flags are limited to
+  `MSG_OOB`, `MSG_PEEK`, `MSG_DONTROUTE`, `MSG_DONTWAIT`, `MSG_EOR`,
+  `MSG_MORE` (send), `MSG_NOSIGNAL`, `MSG_CONFIRM`, `MSG_WAITALL` and
+  `MSG_TRUNC` (receive); other flags return `-EINVAL`. Host SIGPIPE is
+  suppressed on socket sends while real signal delivery is not implemented,
+  so a closed peer returns `-EPIPE` instead of terminating the runtime.
+  `mmap` on a socket descriptor returns `-EPERM`. `sendmsg`, `recvmsg` and
+  `poll`/`select` are still unsupported and counted, and AF_UNIX pathname
+  bind/connect and AF_UNIX sendto destinations return `-ENOSYS`. Real signal
+  delivery is not implemented and remains counted as unsupported; symlinks
+  are never followed in guest mounts. The socket tests run on Linux;
+  Darwin-specific `sockaddr` length fields and `SO_NOSIGPIPE` are
+  compile-guarded and not exercised on a Mac or iPhone yet.
 
 ### Library conversion (build time)
 
