@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://peakarium.local/schemas/peakarium.json",
+  "title": "Peakarium embedded app manifest",
+  "description": "Written by the build tool at the root of the app bundle as peakarium.json. Read by LaunchState.decode.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "packageName",
+    "label",
+    "versionName",
+    "versionCode",
+    "supportedABIs",
+    "graphics",
+    "libraries"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "packageName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "versionName": {
+      "type": "string"
+    },
+    "versionCode": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "supportedABIs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "contains": {
+        "const": "arm64-v8a"
+      }
+    },
+    "graphics": {
+      "enum": ["angle-metal", "angle-vulkan", "moltenvk"]
+    },
+    "entryLibrary": {
+      "type": ["string", "null"]
+    },
+    "libraries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "assetsDirectory": {
+      "type": ["string", "null"]
+    }
+  }
+}
