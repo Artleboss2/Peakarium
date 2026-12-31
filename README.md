@@ -25,7 +25,7 @@ environment the APK needs.
 
 The build side runs on the computer: `APK → peakarium inspect → plan → converter v0 → IPA`.
 The device side runs on the iPhone 11: `IPA → Sideloadly → Peakarium shell → runtime → converted libraries`.
-Milestone 1 is active: converter v0, the signing gate harness, `peakarium build`, and the loader/syscall v0 cores exist; guest system and probe runtime are still planned.
+Milestone 1 is active: converter v0, the signing gate harness, `peakarium build` (with `resources.arsc` label resolution), the local `peakarium desk` upload page, and the loader/syscall v0 cores exist; guest system and probe runtime are still planned.
 
 ## Roadmap at a glance
 
@@ -48,7 +48,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 | --- | --- |
 | [`Sources/Peakarium`](Sources/Peakarium) | SwiftUI app shell and home screen |
 | [`Sources/PeakariumCore`](Sources/PeakariumCore) | manifest model and launch-state rules |
-| [`tools/peakarium`](tools/peakarium) | Python build-time CLI (`inspect`, `signing-gate`) |
+| [`tools/peakarium`](tools/peakarium) | Python build-time CLI (`inspect`, `signing-gate`, `build`, `desk` local upload page) |
 | [`tools/converter`](tools/converter) | C++20 converter v0: ELF → Mach-O container |
 | [`Tests/PeakariumCoreTests`](Tests/PeakariumCoreTests) | XCTest suite and its launch-state graph |
 | [`docs`](docs) | product, architecture, roadmap and container format |
@@ -71,8 +71,10 @@ the first build-time tool (`peakarium inspect`). Milestone 1 (Probe) has
 started with the build-time converter v0, the signing gate harness
 (`peakarium signing-gate` stages a test IPA with a converted container in
 `Frameworks/`, and the shell reports whether dyld loaded it), `peakarium
-build <apk>` (inspects, converts arm64 libraries, stages assets and
-`peakarium.json`, zips an unsigned IPA from a prebuilt app bundle), and the
+build <apk>` (resolves the application label from `resources.arsc` when
+needed, converts arm64 libraries, stages assets and `peakarium.json`, zips an
+unsigned IPA from a prebuilt app bundle), the local `peakarium desk` upload
+page (choose an APK in the browser, download the unsigned IPA), and the
 portable loader and syscall cores v0 in `engine/loader` and `engine/syscall`.
 All of these are tested here; the signing gate still has to be built with
 xtool, signed with Sideloadly and run on the iPhone 11, and the engine cores
