@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import re
 import zipfile
 import zlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .arsc import ArscError, resolve_string_resource
 from .axml import AxmlError, Element, parse_axml
 
 SUPPORTED_ABI = "arm64-v8a"
@@ -35,6 +37,7 @@ class ApkReport:
     min_sdk: int | None
     target_sdk: int | None
     label: str | None
+    label_reference: int | None
     main_activity: str | None
     permissions: list[str]
     features: list[dict[str, Any]]
@@ -173,10 +176,38 @@ def inspect_apk(path: Path) -> ApkReport:
         uses_sdk = next(iter(manifest.children_named("uses-sdk")), None)
         application = next(iter(manifest.children_named("application")), None)
         label = None
+        label_reference: int | None = None
         if application is not None:
             label_value = application.value("label")
             if isinstance(label_value, str):
-                label = label_value
+                reference = re.fullmatch(r"@(0x[0-9A-Fa-f]{8})", label_value)
+                if reference is not None:
+                    resource_id = int(reference.group(1), 16)
+                    label_reference = resource_id or None
+                elif label_value:
+                    label = label_value
+        if label is None and label_reference is not None:
+            try:
+                resources = archive.read("resources.arsc")
+            except KeyError:
+                resources = None
+            except (
+                zipfile.BadZipFile,
+                zlib.error,
+                RuntimeError,
+                NotImplementedError,
+                EOFError,
+            ) as error:
+                raise ApkError(
+                    f"{path}: resources.arsc cannot be read ({error})"
+                ) from error
+            if resources is not None:
+                try:
+                    resolved = resolve_string_resource(resources, label_reference)
+                except ArscError:
+                    resolved = None
+                if resolved:
+                    label = resolved
         permissions = sorted(
             {
                 name
@@ -201,6 +232,7 @@ def inspect_apk(path: Path) -> ApkReport:
         min_sdk=_int_value(uses_sdk.value("minSdkVersion")) if uses_sdk else None,
         target_sdk=_int_value(uses_sdk.value("targetSdkVersion")) if uses_sdk else None,
         label=label,
+        label_reference=label_reference,
         main_activity=_launcher_activity(manifest, package),
         permissions=permissions,
         features=_features(manifest),
