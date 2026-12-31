@@ -125,17 +125,17 @@ ranges that `.eh_frame` marks as functions:
 - **`x18`**: on iOS the kernel clears `x18`; code that uses it as a general
   register (older NDK builds) must move each use into an island. Converter v0
   detects baseline A64 `x18` uses and refuses the library; rewriting is not
-  implemented yet. SVE and SME encodings are not decoded (the A13 has no
-  SVE/SME).
+  implemented yet. SVE and SME encodings are not decoded; any SVE/SME
+  instruction is refused because the A13 does not implement them.
 - **Page size**: libraries aligned for 4 KiB pages are shifted as a whole for
   16 KiB pages (guest address `V` sits at container address `V + 0x4000`).
 - **Refused**: text relocations, `svc` with a non-zero immediate, baseline
-  A64 `x18` general-register uses (until the rewrite pass lands),
-  writable-and-executable segments, missing or malformed function metadata,
-  overlapping segments, and branches out of reach. The report lists every
-  reason at once. The scan runs word by word inside function ranges: a
-  literal-pool word that happens to decode as an `x18` use can cause a false
-  refusal, and SVE/SME encodings are not decoded.
+  A64 `x18` general-register uses (until the rewrite pass lands), SVE/SME
+  instruction words (not supported on the A13), writable-and-executable
+  segments, missing or malformed function metadata, overlapping segments, and
+  branches out of reach. The report lists every reason at once. The scan runs
+  word by word inside function ranges: a literal-pool word that happens to
+  decode as an `x18` use or an SVE/SME instruction can cause a false refusal.
 
 Each rewritten site is replaced in place and branches back to the next
 instruction, so other PC-relative references stay valid. The islands live in
