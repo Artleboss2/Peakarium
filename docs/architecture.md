@@ -21,17 +21,11 @@ and the signing gate harness exist; paths marked "planned" do not exist yet.
 
 ### Build side (computer, macOS or Linux)
 
-```
-APK ──► peakarium inspect ──► plan
-                                │
-                                ▼
-                     convert arm64 libs ──► Mach-O containers
-                                │
- assets + manifest + libs ──► Peakarium.app ◄── xtool builds the Swift app
-                                │
-                                ▼
-                     Peakarium-<package>.ipa ──► Sideloadly signs & installs
-```
+<p align="center">
+  <img src="images/architecture-build.svg" alt="Build stages from APK to one IPA: inspect, plan, convert, stage and package" width="100%">
+</p>
+
+`app.apk` → inspect → plan → convert → stage → package → `Peakarium-<package>.ipa` → Sideloadly signs it.
 
 `peakarium` is a Python 3 command-line tool (standard library only). Today it
 inspects APKs (`inspect`) and stages the milestone 1 signing-gate IPA
@@ -69,19 +63,11 @@ Peakarium.app
 └── peakarium.json               manifest written by the build tool
 ```
 
-```
- SwiftUI shell ── LaunchState ──► runtime start
-                                     │
-        HOST WORLD (Darwin ABI)      │        GUEST WORLD (Android ABI)
-        ───────────────────────      │        ─────────────────────────
-        loader + linker  ◄───────────┴──────► app libraries (containers)
-        Linux personality (syscalls) ◄──────► Bionic, NDK front libs
-        mini-JVM host    ◄──────────────────► JNI (Unity glue)
-        ANGLE / MoltenVK / CAMetalLayer ◄───► libEGL, libGLESv2, libvulkan
-        AVAudioEngine    ◄──────────────────► libaaudio, libOpenSLES
-        UIKit touch/IME  ◄──────────────────► input channel
-        Darwin sockets   ◄──────────────────► BSD sockets
-```
+<p align="center">
+  <img src="images/architecture-worlds.svg" alt="SwiftUI host shell in the Darwin world connected by narrow boundaries to the Android ABI guest world" width="100%">
+</p>
+
+`Peakarium.app` → `LaunchState` → runtime start → host runtime ↔ guest libraries.
 
 Guest code reaches host code only through syscall veneers and generated
 front-library thunks. Host code never calls guest code on a host thread; it
