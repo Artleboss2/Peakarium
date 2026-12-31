@@ -5,6 +5,7 @@
 /*.ipa
 /dist/
 tools/converter/build/
+engine/*/build/
 
 # Local APKs and converted apps (copyrighted, never tracked)
 /apk/
