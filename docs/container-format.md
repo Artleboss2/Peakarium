@@ -94,7 +94,8 @@ thread creation; the loader sets TSD slot 6 for every guest thread.
 A rewritten site becomes `B island` in place. Unless noted, every island ends
 with `B site+4`, so execution resumes at the instruction after the site.
 Nothing else moves: PC-relative literals, ADRP pages and branches inside the
-function stay valid.
+function stay valid (PC-relative `x18` instructions rebuild their own target
+inside their island).
 
 | Original instruction | Island |
 | --- | --- |
@@ -104,30 +105,56 @@ function stay valid.
 | `mrs x18, TPIDR_EL0` | `stp x16, x17, [sp, #-16]!` ; `mrs x16, TPIDRRO_EL0` ; `and x16, x16, #~7` ; `ldr x16, [x16, #48]` ; `ldr x17, [x16, #0]` ; `str x17, [x16, #8]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
 | `msr TPIDR_EL0, x18` | `stp x16, x17, [sp, #-16]!` ; `mrs x16, TPIDRRO_EL0` ; `and x16, x16, #~7` ; `ldr x16, [x16, #48]` ; `ldr x17, [x16, #8]` ; `str x17, [x16, #0]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
 | `svc #0` | `stp x16, x30, [sp, #-16]!` ; `adrp x16, slot page` ; `ldr x16, [x16, #slot offset]` ; `blr x16` ; `ldp x16, x30, [sp], #16` ; `b site+4` |
+| `adr`/`adrp` with `x18` destination | PC-relative small island (9 instructions, 36 bytes; below) |
 | any other baseline A64 `x18` use with no GPR field 31 | small `x18` island (9 instructions, 36 bytes; below) |
+| `ldr` literal with `x18` destination | literal `x18` island (14 instructions, 56 bytes; below) |
 | any other baseline A64 `x18` use with a GPR field 31 | big `x18` island (22 instructions, 88 bytes; below) |
 | `cbz`/`cbnz`/`tbz`/`tbnz` testing `x18` | conditional `x18` island (10 instructions, 40 bytes; below) |
 
-Islands are 20, 32, 24, 36, 88 or 40 bytes long (5, 8, 6, 9, 22 or 10
+Islands are 20, 32, 24, 36, 56, 88 or 40 bytes long (5, 8, 6, 9, 14, 22 or 10
 instructions). They are packed in site order in `__PEAKARIUM_TEXT`. The site
 branch and each returned branch are `B` instructions with a ±128 MiB range;
 the converter refuses a site when the range does not fit.
 
 ### Small and big `x18` islands
 
-Scratch registers `B`/`V` (small) and `A`/`B`/`V` (big) are chosen from
-`x16, x17, x15, ..., x0`, skipping `x18`, `x31` and every GPR field value of the
-rewritten instruction. In the instruction encoding, every GPR field that holds
-`x18` is replaced by `V`; all other bits stay identical. For `adr`, `adrp` and
-`ldr` literal, the PC-relative immediate is also adjusted from the site
-address to the island address so the target address is unchanged; conversion
-fails if the new immediate does not fit.
+Scratch registers `B`/`V` (small and literal) and `A`/`B`/`V` (big) are chosen
+from `x16, x17, x15, ..., x0`, skipping `x18`, `x31` and every GPR field value
+of the rewritten instruction. In the instruction encoding, every GPR field
+that holds `x18` is replaced by `V`; all other bits stay identical.
 
 Small island (instruction has no GPR field equal to 31; it cannot touch SP):
 
 `stp B, V, [sp, #-16]!` ; `mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ;
 `ldr B, [B, #48]` ; `ldr V, [B, #8]` ; *rewritten instruction* ;
 `str V, [B, #8]` ; `ldp B, V, [sp], #16` ; `b site+4`
+
+### PC-relative `x18` islands
+
+`adr`/`adrp` with `x18` destination use a 9-instruction small-format island
+(the destination overwrites `x18`, so the guest value is not loaded):
+
+`stp B, V, [sp, #-16]!` ; `mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ;
+`ldr B, [B, #48]` ; `adrp V, target page` ; `add V, V, #target page offset` ;
+`str V, [B, #8]` ; `ldp B, V, [sp], #16` ; `b site+4`
+
+The target is the original guest target shifted by `0x4000` into the
+container (`adrp` target page plus its 12-bit offset; the offset is 0 for
+`adrp`).
+
+`ldr` literal with `x18` destination uses a 14-instruction (56-byte) island:
+
+`stp B, V, [sp, #-16]!` ; `mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ;
+`ldr B, [B, #48]` ; `ldr V, [B, #8]` ; `adrp B, target page` ;
+`add B, B, #target page offset` ; `ldr/ldr w/ldrsw V, [B]` ;
+`mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ; `ldr B, [B, #48]` ;
+`str V, [B, #8]` ; `ldp B, V, [sp], #16` ; `b site+4`
+
+The indirect load matches the original literal opcode width (`ldr w` for a
+32-bit destination, `ldr` for 64-bit, `ldrsw` for sign-extending 32-bit).
+The block pointer is reloaded from TSD slot 6 after the load because `B` held
+the literal address. This rebuilds the target with `adrp`+`add` instead of
+relocating the ±1 MiB literal immediate, so large guest images convert too.
 
 Big island (instruction has a GPR field equal to 31, which may mean SP or
 XZR). It needs the guest SP unchanged while the instruction runs:
@@ -182,12 +209,15 @@ touch the flags.
 - `x18` uses in control-flow branch instructions (`br`/`blr`/`ret`/`braa`...,
   compare-and-branch register forms), instructions with implicit register pairs
   or lists (`casp`, `rcwcasp`, `st64b`/`ld64b`/`st64bv`/`st64bv0` whose
-  eight-register block covers `x18`) and `TPIDRRO_EL0` accesses through `x18`
-  are refused with count and first address; no container is written for them. SVE and SME encodings are not
-  decoded; any instruction in those encoding spaces is refused because the
+  eight-register block covers `x18`, `sysp`/`mrrs`/`msrr` pairs covering
+  `x18`) and `TPIDRRO_EL0` accesses through `x18` are refused with count and
+  first address; no container is written for them. SVE and SME encodings are
+  not decoded; any instruction in those encoding spaces is refused because the
   iPhone 11 A13 does not implement SVE/SME, which also stops SVE/SME code that
-  uses `x18`. The word-level scan can also refuse a literal-pool word that
-  happens to decode as an `x18` use or an SVE/SME instruction.
+  uses `x18`. The word-level scan can also patch a literal-pool word that
+  happens to decode as a rewritten instruction, or refuse a data word that
+  decodes as an `x18` use or an SVE/SME instruction; it does not separate data
+  from instructions inside a function range.
 - Guest relocations are not applied by the converter; the loader applies them
   to data pages only.
 - The container is unsigned; the milestone 1 signing gate decides how it is
