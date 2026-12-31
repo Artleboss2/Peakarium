@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
   <title id="title">Peakarium repository map</title>
-  <desc id="desc">Tree of the repository folders: app shell, core model, support, tests, Python CLI, C++ converter, docs, and the planned runtime engine.</desc>
+  <desc id="desc">Tree of the repository folders: app shell, core model, support, tests, Python CLI, C++ converter, docs, and the engine with loader and syscall v0 cores and planned runtime parts.</desc>
   <rect width="1100" height="620" fill="#FFFFFF"/>
   <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
 
@@ -8,10 +8,8 @@
     <text x="48" y="83" font-size="14" fill="#555555">What lives where. Build-time tools stay on the computer; the runtime will live on the iPhone.</text>
 
     <!-- Legend -->
-    <rect x="858" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
-    <text x="879" y="53" font-size="12" fill="#333333">Exists today</text>
-    <rect x="990" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
-    <text x="1011" y="53" font-size="12" fill="#333333">Planned</text>
+    <rect x="963" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="984" y="53" font-size="12" fill="#333333">Exists today</text>
 
     <line x1="48" y1="102" x2="1052" y2="102" stroke="#0B0B0B" stroke-width="1"/>
 
@@ -57,8 +55,8 @@
 
       <rect x="330" y="346" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
       <text x="348" y="365" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">tools/peakarium/</text>
-      <text x="590" y="365" font-size="11.5" fill="#555555">Python 3 inspect CLI · standard library only</text>
-      <text x="348" y="380" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium inspect APK</text>
+      <text x="590" y="365" font-size="11.5" fill="#555555">Python 3 build-time CLI · inspect · build · signing-gate</text>
+      <text x="348" y="380" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium inspect · build · signing-gate</text>
 
       <rect x="330" y="400" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
       <text x="348" y="419" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">tools/converter/</text>
@@ -70,10 +68,10 @@
       <text x="590" y="473" font-size="11.5" fill="#555555">Product · architecture · roadmap · formats · build guide</text>
       <text x="348" y="488" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">prose contracts and schemas</text>
 
-      <rect x="330" y="508" width="722" height="44" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
-      <text x="348" y="527" font-size="12.5" font-weight="700" fill="#555555" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">engine/</text>
-      <text x="590" y="527" font-size="11.5" fill="#666666">Planned runtime · loader · syscalls · guest system · graphics</text>
-      <text x="348" y="542" font-size="10.5" fill="#777777" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">milestone 1+</text>
+      <rect x="330" y="508" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="527" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">engine/</text>
+      <text x="590" y="527" font-size="11.5" fill="#555555">Loader v0 + syscall v0 cores · guest, JVM, graphics, media planned</text>
+      <text x="348" y="542" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">loader/ · syscall/ exist · guest/, java/, graphics/, media/ planned</text>
     </g>
 
     <text x="48" y="596" font-size="11.5" fill="#555555">Build-time tools convert on the computer; the runtime never compiles or patches code on the iPhone.</text>
