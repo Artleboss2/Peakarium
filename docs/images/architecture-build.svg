@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="title desc">
   <title id="title">Peakarium build side stages</title>
-  <desc id="desc">Five build stages from APK to one IPA: inspect, plan, convert, stage and package, with a summary flow ending at Sideloadly.</desc>
+  <desc id="desc">Five build stages from APK to one IPA: inspect exists today; plan, convert, stage and package have v0 in the build CLI; summary flow ends at Sideloadly.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
@@ -13,12 +13,10 @@
     <text x="48" y="84" font-size="14" fill="#555555">One APK becomes one IPA on the computer. Conversion and signing keys never reach the iPhone.</text>
 
     <!-- Legend -->
-    <rect x="756" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
-    <text x="777" y="53" font-size="12" fill="#333333">Exists today</text>
-    <rect x="882" y="42" width="13" height="13" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
-    <text x="903" y="53" font-size="12" fill="#333333">Milestone 1 active</text>
-    <rect x="1040" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
-    <text x="1061" y="53" font-size="12" fill="#333333">Planned</text>
+    <rect x="919" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="940" y="53" font-size="12" fill="#333333">Exists today</text>
+    <rect x="1034" y="42" width="13" height="13" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="1055" y="53" font-size="12" fill="#333333">Milestone 1 active</text>
 
     <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
 
@@ -35,12 +33,12 @@
     <line x1="250" y1="219" x2="268" y2="219" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
 
     <!-- Stage 2 -->
-    <rect x="270" y="142" width="200" height="154" rx="10" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
-    <text x="286" y="166" font-size="10" font-weight="700" fill="#666666" letter-spacing="1">02 · PLAN</text>
-    <text x="454" y="166" font-size="9" font-weight="700" fill="#777777" text-anchor="end" letter-spacing="0.8">PLANNED</text>
+    <rect x="270" y="142" width="200" height="154" rx="10" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="286" y="166" font-size="10" font-weight="700" fill="#E8590C" letter-spacing="1">02 · PLAN</text>
+    <text x="454" y="166" font-size="9" font-weight="700" fill="#E8590C" text-anchor="end" letter-spacing="0.6">v0 EXISTS</text>
     <text x="286" y="192" font-size="15" font-weight="700">Choose the shape</text>
-    <text x="286" y="219" font-size="10.8" fill="#555555">Launcher activity</text>
-    <text x="286" y="238" font-size="10.8" fill="#555555">Graphics backend</text>
+    <text x="286" y="219" font-size="10.8" fill="#555555">Graphics backend</text>
+    <text x="286" y="238" font-size="10.8" fill="#555555">Arm64 library set</text>
     <text x="286" y="257" font-size="10.8" fill="#555555">Write peakarium.json</text>
 
     <line x1="470" y1="219" x2="488" y2="219" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -57,24 +55,24 @@
     <line x1="690" y1="219" x2="708" y2="219" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
 
     <!-- Stage 4 -->
-    <rect x="710" y="142" width="200" height="154" rx="10" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
-    <text x="726" y="166" font-size="10" font-weight="700" fill="#666666" letter-spacing="1">04 · STAGE</text>
-    <text x="894" y="166" font-size="9" font-weight="700" fill="#777777" text-anchor="end" letter-spacing="0.8">PLANNED</text>
+    <rect x="710" y="142" width="200" height="154" rx="10" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="726" y="166" font-size="10" font-weight="700" fill="#E8590C" letter-spacing="1">04 · STAGE</text>
+    <text x="894" y="166" font-size="9" font-weight="700" fill="#E8590C" text-anchor="end" letter-spacing="0.6">v0 EXISTS</text>
     <text x="726" y="192" font-size="15" font-weight="700">Assemble the app</text>
-    <text x="726" y="219" font-size="10.8" fill="#555555">Copy shell + runtime</text>
+    <text x="726" y="219" font-size="10.8" fill="#555555">Copy prebuilt app</text>
     <text x="726" y="238" font-size="10.8" fill="#555555">Frameworks/ containers</text>
     <text x="726" y="257" font-size="10.8" fill="#555555">Payload/ + manifest</text>
 
     <line x1="910" y1="219" x2="928" y2="219" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
 
     <!-- Stage 5 -->
-    <rect x="930" y="142" width="200" height="154" rx="10" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
-    <text x="946" y="166" font-size="10" font-weight="700" fill="#666666" letter-spacing="1">05 · PACKAGE</text>
-    <text x="1114" y="166" font-size="9" font-weight="700" fill="#777777" text-anchor="end" letter-spacing="0.8">PLANNED</text>
+    <rect x="930" y="142" width="200" height="154" rx="10" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="946" y="166" font-size="10" font-weight="700" fill="#E8590C" letter-spacing="1">05 · PACKAGE</text>
+    <text x="1114" y="166" font-size="9" font-weight="700" fill="#E8590C" text-anchor="end" letter-spacing="0.6">v0 EXISTS</text>
     <text x="946" y="192" font-size="15" font-weight="700">Zip one IPA</text>
-    <text x="946" y="219" font-size="10.8" fill="#555555">Build shell with xtool</text>
-    <text x="946" y="238" font-size="10.8" fill="#555555">Inject converted payload</text>
-    <text x="946" y="257" font-size="10.8" fill="#555555">Zip the library IPA</text>
+    <text x="946" y="219" font-size="10.8" fill="#555555">Use prebuilt app</text>
+    <text x="946" y="238" font-size="10.8" fill="#555555">Add manifest + payload</text>
+    <text x="946" y="257" font-size="10.8" fill="#555555">Zip the unsigned IPA</text>
 
     <!-- Artifact rail -->
     <rect x="50" y="322" width="1080" height="56" rx="9" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.2"/>
