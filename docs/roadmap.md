@@ -48,9 +48,17 @@ this machine, including two real clang/ld.lld fixtures and a real `x18` fixture;
 it has not been loaded on the iPhone yet. The signing gate harness exists
 (`peakarium signing-gate` stages a test IPA with a converted container in
 `Frameworks/`, and the shell reports the `dlopen` result on screen); the Mac
-build, Sideloadly signing and iPhone 11 run are still to be done. Still
-missing: the completed signing gate check, loader v0, syscall layer v0, guest
-system v0, and the probe pipeline.
+build, Sideloadly signing and iPhone 11 run are still to be done. New on the
+build machine: `peakarium build <apk>` inspects, plans, converts every
+arm64-v8a library, stages `Frameworks/` + `Payload/` + `peakarium.json` and
+packages an unsigned IPA against a prebuilt xtool app bundle; the loader v0
+core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
+(`engine/syscall`, C++20, tests) cover container parsing, symbol/version
+linking, AArch64 relocations, anonymous memory, virtual files, futexes,
+clocks and minimal signal state. Still missing: the completed signing gate
+check, iOS integration of the loader and syscall cores (dyld mapping, TSD
+slot 6, syscall helper, runtime start), guest system v0, and the probe app
+pipeline.
 
 Work:
 
@@ -68,11 +76,16 @@ Work:
    `dlopen` result; `docs/building.md` has the Mac steps. This check is still
    open until it runs on the iPhone 11.
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
-   signals enough for the probe and Bionic.
+   signals enough for the probe and Bionic. Host-tested v0 cores exist in
+   `engine/loader` and `engine/syscall` (APS2 relocations, file-backed mmap,
+   sockets, real signal delivery and the iOS integration remain open).
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
-5. `peakarium build`: convert, stage, package the probe IPA.
+5. `peakarium build`: convert, stage, package the probe IPA. The build-time
+   APK pipeline exists (`peakarium build <apk>` writes an unsigned IPA with
+   converted libraries, assets and `peakarium.json`); the probe app itself
+   (triangle, tone, touch) and its runtime wiring are still to do.
 
 Checks on the iPhone 11:
 
