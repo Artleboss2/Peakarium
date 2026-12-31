@@ -10,6 +10,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from .respool import parse_string_pool
+
 ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"
 
 _CHUNK_STRING_POOL = 0x0001
@@ -19,7 +21,6 @@ _CHUNK_END_ELEMENT = 0x0103
 _CHUNK_RESOURCE_MAP = 0x0180
 
 _NO_INDEX = 0xFFFFFFFF
-_UTF8_FLAG = 0x100
 
 _TYPE_REFERENCE = 0x01
 _TYPE_ATTRIBUTE = 0x02
@@ -98,63 +99,10 @@ def _u32(chunk: bytes, offset: int) -> int:
     return struct.unpack_from("<I", chunk, offset)[0]
 
 
-def _read_utf8_length(chunk: bytes, pos: int) -> tuple[int, int]:
-    if pos >= len(chunk):
-        raise AxmlError("truncated UTF-8 length")
-    first = chunk[pos]
-    pos += 1
-    if first & 0x80:
-        if pos >= len(chunk):
-            raise AxmlError("truncated UTF-8 length")
-        return ((first & 0x7F) << 8) | chunk[pos], pos + 1
-    return first, pos
-
-
 def _string(strings: list[str], index: int) -> str:
     if index >= len(strings):
         raise AxmlError(f"string index {index} is outside the pool")
     return strings[index]
-
-
-def _parse_string_pool(chunk: bytes) -> list[str]:
-    if len(chunk) < 28:
-        raise AxmlError("truncated string pool")
-    string_count = _u32(chunk, 8)
-    flags = _u32(chunk, 16)
-    strings_start = _u32(chunk, 20)
-    if 28 + string_count * 4 > len(chunk):
-        raise AxmlError("truncated string offset table")
-    utf8 = bool(flags & _UTF8_FLAG)
-    strings: list[str] = []
-    for index in range(string_count):
-        offset = _u32(chunk, 28 + index * 4)
-        pos = strings_start + offset
-        if pos >= len(chunk):
-            raise AxmlError("string offset is outside the pool")
-        if utf8:
-            _, pos = _read_utf8_length(chunk, pos)  # UTF-16 length, unused
-            byte_length, pos = _read_utf8_length(chunk, pos)
-            end = pos + byte_length
-            if end > len(chunk):
-                raise AxmlError("truncated UTF-8 string")
-            try:
-                strings.append(chunk[pos:end].decode("utf-8"))
-            except UnicodeDecodeError as error:
-                raise AxmlError("invalid UTF-8 string in pool") from error
-        else:
-            length = _u16(chunk, pos)
-            pos += 2
-            if length & 0x8000:
-                length = ((length & 0x7FFF) << 16) | _u16(chunk, pos)
-                pos += 2
-            end = pos + length * 2
-            if end > len(chunk):
-                raise AxmlError("truncated UTF-16 string")
-            try:
-                strings.append(chunk[pos:end].decode("utf-16-le"))
-            except UnicodeDecodeError as error:
-                raise AxmlError("invalid UTF-16 string in pool") from error
-    return strings
 
 
 def _attribute_value(
@@ -233,7 +181,7 @@ def parse_axml(data: bytes) -> Element:
             raise AxmlError("chunk size is outside the document")
         chunk = data[pos : pos + chunk_size]
         if ctype == _CHUNK_STRING_POOL:
-            strings = _parse_string_pool(chunk)
+            strings = parse_string_pool(chunk, AxmlError)
         elif ctype == _CHUNK_RESOURCE_MAP:
             if chunk_header < 8 or chunk_header > len(chunk):
                 raise AxmlError("invalid resource map chunk")
