@@ -581,6 +581,11 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysAccept4:
             return impl_->handle_sockets(number, arguments);
 
+        // Polling and select.
+        case linux_abi::kSysPpoll:
+        case linux_abi::kSysPselect6:
+            return impl_->handle_polling(number, arguments);
+
         // Process, threads, time, futex and signals.
         case linux_abi::kSysGetpid:
         case linux_abi::kSysGetppid:
