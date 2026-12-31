@@ -109,6 +109,7 @@ size_t site_island_bytes(const Site& site) {
         case SiteKind::Svc: return 24;
         case SiteKind::NopRead: return 0;
         case SiteKind::X18Small: return 36;
+        case SiteKind::X18Literal: return 56;
         case SiteKind::X18Big: return 88;
         case SiteKind::X18CondBranch: return 40;
     }
@@ -311,6 +312,32 @@ void verify_container(const Analysis& analysis, const std::vector<uint8_t>& cont
                    tag + ": x18 small clears the low three bits");
             expect(w(3) == a64::ldr_x(b, b, a64::kTsdSlot6Offset),
                    tag + ": x18 small loads the thread block pointer");
+            if (info.pc_relative == a64::X18PcRelative::Adr ||
+                info.pc_relative == a64::X18PcRelative::Adrp) {
+                uint64_t target_runtime = 0;
+                expect(a64::x18_pc_relative_target(site.word, info.pc_relative, site_off,
+                                                   target_runtime),
+                       tag + ": x18 PC-relative target is computable");
+                uint32_t expected_adrp = 0;
+                expect(a64::encode_adrp(island + 4 * 4,
+                                        target_runtime & ~uint64_t(0xFFF), v,
+                                        expected_adrp) &&
+                           w(4) == expected_adrp,
+                       tag + ": x18 PC-relative island builds the target page");
+                expect(w(5) == a64::add_imm(v, v,
+                                            static_cast<unsigned>(target_runtime & 0xFFFU)),
+                       tag + ": x18 PC-relative island adds the page offset");
+                if (info.pc_relative == a64::X18PcRelative::Adrp) {
+                    expect((target_runtime & 0xFFFU) == 0,
+                           tag + ": adrp target is page aligned");
+                }
+                expect(w(6) == a64::str_x(v, b, a64::kThreadBlockX18Offset),
+                       tag + ": x18 PC-relative stores the guest x18");
+                expect(w(7) == a64::ldp_post_index(b, v, 31, 16),
+                       tag + ": x18 PC-relative restores scratch registers");
+                check_branch(8, site_off + 4, "x18 PC-relative branch back");
+                continue;
+            }
             expect(w(4) == a64::ldr_x(v, b, a64::kThreadBlockX18Offset),
                    tag + ": x18 small loads the guest x18");
             uint32_t rewritten = 0;
@@ -328,6 +355,55 @@ void verify_container(const Analysis& analysis, const std::vector<uint8_t>& cont
             expect(w(7) == a64::ldp_post_index(b, v, 31, 16),
                    tag + ": x18 small restores scratch registers");
             check_branch(8, site_off + 4, "x18 small branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::X18Literal) {
+            const a64::X18Info info = a64::analyze_x18(site.word);
+            a64::X18Scratch scratch;
+            expect(info.uses && info.pc_relative == a64::X18PcRelative::Literal,
+                   tag + ": literal x18 site is a PC-relative literal load");
+            expect(a64::choose_x18_scratch(site.word, info, false, scratch),
+                   tag + ": literal x18 site has scratch registers");
+            const unsigned b = scratch.block;
+            const unsigned v = scratch.value;
+            expect(w(0) == a64::stp_pre_index(b, v, 31, -16),
+                   tag + ": x18 literal saves scratch registers");
+            expect(w(1) == a64::mrs_tpidrro_el0(b),
+                   tag + ": x18 literal reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(b),
+                   tag + ": x18 literal clears the low three bits");
+            expect(w(3) == a64::ldr_x(b, b, a64::kTsdSlot6Offset),
+                   tag + ": x18 literal loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(v, b, a64::kThreadBlockX18Offset),
+                   tag + ": x18 literal loads the guest x18");
+            uint64_t target_runtime = 0;
+            expect(a64::x18_pc_relative_target(site.word, info.pc_relative, site_off,
+                                               target_runtime),
+                   tag + ": x18 literal target is computable");
+            uint32_t expected_adrp = 0;
+            expect(a64::encode_adrp(island + 5 * 4,
+                                    target_runtime & ~uint64_t(0xFFF), b,
+                                    expected_adrp) &&
+                       w(5) == expected_adrp,
+                   tag + ": x18 literal builds the target page");
+            expect(w(6) == a64::add_imm(b, b,
+                                        static_cast<unsigned>(target_runtime & 0xFFFU)),
+                   tag + ": x18 literal adds the page offset");
+            uint32_t expected_load = 0;
+            expect(a64::ldr_literal_load((site.word >> 30) & 3U, v, b, expected_load) &&
+                       w(7) == expected_load,
+                   tag + ": x18 literal performs the matching indirect load");
+            expect(w(8) == a64::mrs_tpidrro_el0(b),
+                   tag + ": x18 literal reloads tpidrro_el0");
+            expect(w(9) == a64::and_clear_low_three_bits(b),
+                   tag + ": x18 literal clears the low three bits again");
+            expect(w(10) == a64::ldr_x(b, b, a64::kTsdSlot6Offset),
+                   tag + ": x18 literal reloads the thread block pointer");
+            expect(w(11) == a64::str_x(v, b, a64::kThreadBlockX18Offset),
+                   tag + ": x18 literal stores the loaded value as guest x18");
+            expect(w(12) == a64::ldp_post_index(b, v, 31, 16),
+                   tag + ": x18 literal restores scratch registers");
+            check_branch(13, site_off + 4, "x18 literal branch back");
             continue;
         }
         if (site.kind == SiteKind::X18Big) {
@@ -671,6 +747,8 @@ void test_x18_decoder() {
         {0x9b4e7e56, true, "smulh x22, x18, x14"},
         {0x9b527c56, true, "smulh x22, x2, x18"},
         // Scalar Floating-Point and Advanced SIMD (GPR operands only).
+        {0x1e6a0240, false, "fcvtns s0, d18 (FPRCVT, FP operands only)"},
+        {0x1e760012, false, "fcvtzs s18, d0 (FPRCVT, FP operands only)"},
         {0x9e660012, true, "fmov x18, d0"},
         {0x9e670240, true, "fmov d0, x18"},
         {0x9e780012, true, "fcvtzs x18, d0"},
@@ -741,6 +819,11 @@ void test_x18_decoder() {
         {0x48207c92, true, "casp x0, x1, x18, x19, [x4]"},
         {0xF83F9030, true, "st64b x16, [x1] (block covers x18)"},
         {0xF83F9020, false, "st64b x0, [x1] (block excludes x18)"},
+        {0xD5480012, true, "sysp #0, C0, C0, #0, x18, x19 (pair)"},
+        {0xD5700011, true, "mrrs x17, x18, s2_0_c0_c0_0 (pair covers x18)"},
+        {0xD5500012, true, "msrr s2_0_c0_c0_0, x18, x19 (pair)"},
+        {0xD5480000, false, "sysp #0, C0, C0, #0, x0, x1 (pair excludes x18)"},
+        {0xD5700000, false, "mrrs x0, x1, s2_0_c0_c0_0 (pair excludes x18)"},
         // FP/SIMD register 18 is not x18.
         {0x1e604012, false, "fmov d18, d0"},
         {0x1e604240, false, "fmov d0, d18"},
@@ -946,15 +1029,18 @@ void test_x18_multi_register_refused() {
         0xF83FD032,  // ld64b x18, [x1]
         0xF83F9030,  // st64b x16, [x1] (block covers x16..x23, including x18)
         0xF83FD02E,  // ld64b x14, [x1] (block covers x14..x21, including x18)
+        0xD5480012,  // sysp #0, C0, C0, #0, x18, x19
+        0xD5700011,  // mrrs x17, x18, s2_0_c0_c0_0 (pair covers x18)
+        0xD5500012,  // msrr s2_0_c0_c0_0, x18, x19
     };
-    spec.symbols.push_back({"x18_multi_reg", 0x1000, 32});
+    spec.symbols.push_back({"x18_multi_reg", 0x1000, 44});
     Analysis analysis = analyze_elf(test::build_test_elf(spec));
     expect(!analysis.ok(), "x18 uses in multi-register instructions are refused");
-    expect(analysis.x18_uses == 8 && analysis.x18_rewrites == 0 &&
-               analysis.x18_refusals == 8 && analysis.first_x18_refusal == 0x1000,
+    expect(analysis.x18_uses == 11 && analysis.x18_rewrites == 0 &&
+               analysis.x18_refusals == 11 && analysis.first_x18_refusal == 0x1000,
            "multi-register x18 refusals are counted");
     expect(has_refusal(analysis,
-                       "x18 use in a multi-register instruction is not rewritten yet (8 uses, first at 0x1000)"),
+                       "x18 use in a multi-register instruction is not rewritten yet (11 uses, first at 0x1000)"),
            "multi-register x18 refusal names the count and address");
     std::string error;
     const std::vector<uint8_t> container = build_container(analysis, error);
@@ -1053,6 +1139,34 @@ void test_x18_pc_relative_rewritten() {
     verify_container(analysis, container, "x18-pc-relative");
 }
 
+void test_x18_pc_relative_large_rewritten() {
+    test::ElfSpec spec;
+    const size_t words = 0x140000 / 4;  // 1.25 MiB image, past the 1 MiB literal range
+    spec.code.assign(words, a64::kNop);
+    spec.code[0] = 0x58000052;  // ldr x18, +8
+    uint32_t adr_word = 0;
+    expect(a64::encode_adr(0x1004, 0x100c, 18, adr_word), "large image adr encode helper");
+    spec.code[1] = adr_word;    // adr x18, +8
+    spec.code[2] = 0x18000052;  // ldr w18, +8
+    spec.code[3] = a64::kRet;
+    spec.symbols.push_back({"x18_pc_large", 0x1000, words * 4});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "large-image PC-relative x18 instructions are rewritten");
+    expect(analysis.x18_uses == 3 && analysis.x18_rewrites == 3 &&
+               analysis.x18_refusals == 0 && analysis.sites.size() == 3,
+           "large-image PC-relative x18 uses are counted as rewritten");
+    size_t literals = 0;
+    for (const Site& site : analysis.sites) {
+        if (site.kind == SiteKind::X18Literal) ++literals;
+    }
+    expect(literals == 2, "large-image literal loads get literal islands");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "large-image PC-relative x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-pc-large");
+}
+
 void test_x18_pair_fields_rewritten() {
     test::ElfSpec spec;
     // ldp x18, x19, [x0] ; ldp x19, x18, [x0] ; ret
@@ -1130,6 +1244,16 @@ void test_x18_classification_and_encoders() {
     expect(casp.uses && casp.multi_register, "classification: casp x18 is multi-register");
     const a64::X18Info ls64 = a64::analyze_x18(0xF83F9032);  // st64b x18, [x1]
     expect(ls64.uses && ls64.multi_register, "classification: st64b x18 is multi-register");
+    const a64::X18Info sysp = a64::analyze_x18(0xD5480012);  // sysp ..., x18, x19
+    expect(sysp.uses && sysp.multi_register, "classification: sysp pair is multi-register");
+    const a64::X18Info mrrs = a64::analyze_x18(0xD5700011);  // mrrs x17, x18, ...
+    expect(mrrs.uses && mrrs.multi_register, "classification: mrrs pair covering x18 is multi-register");
+    const a64::X18Info msrr = a64::analyze_x18(0xD5500012);  // msrr ..., x18, x19
+    expect(msrr.uses && msrr.multi_register, "classification: msrr pair is multi-register");
+    const a64::X18Info fprcvt_src = a64::analyze_x18(0x1E6A0240);  // fcvtns s0, d18
+    expect(!fprcvt_src.uses, "classification: FPRCVT FP source is not a GPR x18 use");
+    const a64::X18Info fprcvt_dst = a64::analyze_x18(0x1E760012);  // fcvtzs s18, d0
+    expect(!fprcvt_dst.uses, "classification: FPRCVT FP destination is not a GPR x18 use");
     const a64::X18Info rcwpair = a64::analyze_x18(0x19320C20);  // rcwcasp x18, ...
     expect(rcwpair.uses && rcwpair.multi_register,
            "classification: rcwcasp x18 is multi-register");
@@ -1364,6 +1488,7 @@ int main(int argc, char** argv) {
     test_x18_multi_register_refused();
     test_x18_atomic_single_rewritten();
     test_x18_pc_relative_rewritten();
+    test_x18_pc_relative_large_rewritten();
     test_x18_pair_fields_rewritten();
     test_x18_tp_combined_and_tpidrro_refused();
     test_x18_simd_and_immediates_allowed();
