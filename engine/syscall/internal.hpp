@@ -126,6 +126,7 @@ struct SyscallImpl {
     std::int64_t handle_files(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_process(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_sockets(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_polling(std::uint64_t number, const std::uint64_t* args);
 };
 
 using Impl = SyscallImpl;
