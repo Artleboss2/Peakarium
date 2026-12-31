@@ -1,7 +1,7 @@
 # Architecture
 
-Status: specification for milestones 0 to 3. Paths marked "planned" do not
-exist yet.
+Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`)
+exists; paths marked "planned" do not exist yet.
 
 ## Decisions
 
@@ -106,7 +106,7 @@ avoids delivering a Darwin signal inside host frameworks.
 | Mini-JVM | `engine/java` | `JNIEnv`, class and method registry, field and native-method binding, thin stand-ins for the Java framework classes Unity calls. No DEX execution. |
 | Graphics | `engine/graphics` | EGL/GLES/Vulkan host bridge, `CAMetalLayer` presentation, swapchain copy, surface lifetime, GPU background gate. |
 | Audio and input | `engine/media` | AAudio/OpenSL ES on `AVAudioEngine`; touch/keys/controller on UIKit. |
-| Converter | `tools/converter` (build time) | Rewrites arm64 code and writes Mach-O containers. Runs on the build machine, tested on fixtures. |
+| Converter | `tools/converter` (build time) | Rewrites arm64 code and writes Mach-O containers. Runs on the build machine, tested on fixtures. v0 exists (milestone 1, step 1); layout in [`container-format.md`](container-format.md). |
 
 ### Library conversion (build time)
 
@@ -115,19 +115,31 @@ mostly stays as is. The exceptions are rewritten at fixed sites, in code
 ranges that `.eh_frame` marks as functions:
 
 - **Thread pointer**: `mrs xN, TPIDR_EL0` and `msr TPIDR_EL0, xN` become
-  branches to an island that reads or writes the guest thread pointer kept in
-  a Darwin thread slot.
-- **Syscalls**: `svc #0` becomes a branch to a veneer that calls the syscall
-  layer and keeps Linux's error convention.
+  branches to an island that reads or writes the guest thread pointer in the
+  Darwin TSD array, slot 6 (offset 48 from `TPIDRRO_EL0` with the low three
+  bits cleared). The slot is reserved by Peakarium's runtime; `mrs xzr` sites
+  become `nop`.
+- **Syscalls**: `svc #0` becomes a branch to an island that calls the syscall
+  layer through a pointer in the container metadata and keeps Linux's error
+  convention. The island preserves x16 and LR (x30), which `blr` overwrites.
 - **`x18`**: on iOS the kernel clears `x18`; code that uses it as a general
-  register (older NDK builds) moves each use into an island.
+  register (older NDK builds) must move each use into an island. Not detected
+  or rewritten in converter v0; the probe is built without x18.
 - **Page size**: libraries aligned for 4 KiB pages are shifted as a whole for
-  16 KiB pages.
-- **Refused**: text relocations, branches out of reach, and any instruction
-  with no safe rewrite. The report lists every reason at once.
+  16 KiB pages (guest address `V` sits at container address `V + 0x4000`).
+- **Refused**: text relocations, `svc` with a non-zero immediate, missing or
+  malformed function metadata, overlapping segments, branches out of reach,
+  and any input with no safe rewrite. The report lists every reason at once.
 
-The container is a Mach-O dylib with room for the code-signature load command.
-`dyld` maps its signed pages. The loader never writes code pages; it applies
+Each rewritten site is replaced in place and branches back to the next
+instruction, so other PC-relative references stay valid. The islands live in
+their own RX segment (`__PEAKARIUM_TEXT`), separate from guest pages. The
+container is a Mach-O dylib with room for the code-signature load command and
+a metadata header in `__PEAKARIUM_DATA` (magic `PKRMACH1`, guest segment
+descriptors, syscall slot). The exact layout and island sequences are in
+[`container-format.md`](container-format.md).
+
+`dyld` maps the signed pages. The loader never writes code pages; it applies
 loaded-library relocations to data and resolves symbols to guest or host
 libraries.
 
@@ -236,6 +248,7 @@ Peakarium/
 ├── Support/                    Info.plist, icon
 ├── Tests/PeakariumCoreTests/
 ├── tools/peakarium/            build-time CLI and its tests
+├── tools/converter/            native converter v0 (C++20, ELF to Mach-O)
 ├── docs/
 └── engine/                     planned runtime (milestone 1)
 ```
