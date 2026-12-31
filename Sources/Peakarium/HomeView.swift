@@ -7,6 +7,7 @@ import SwiftUI
 /// a ready application, or an unusable manifest.
 struct HomeView: View {
     let state: LaunchState
+    var signingGate: SigningGateResult? = nil
 
     var body: some View {
         ZStack {
@@ -99,6 +100,10 @@ struct HomeView: View {
                 .foregroundStyle(.white.opacity(0.58))
                 .fixedSize(horizontal: false, vertical: true)
 
+            if let signingGate {
+                gateRow(signingGate)
+            }
+
             Divider()
                 .overlay(Color.white.opacity(0.08))
 
@@ -134,6 +139,34 @@ struct HomeView: View {
             .padding(.vertical, 6)
             .background(Color.white.opacity(0.06), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func gateRow(_ gate: SigningGateResult) -> some View {
+        let loaded = gate == .loaded
+        return HStack(alignment: .top, spacing: 9) {
+            Circle()
+                .fill(loaded ? Color(red: 0.22, green: 0.90, blue: 0.66) : Color(red: 1.0, green: 0.45, blue: 0.42))
+                .frame(width: 7, height: 7)
+                .padding(.top, 5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Signing gate")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.48))
+                Text(gateMessage(gate))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(loaded ? Color(red: 0.22, green: 0.90, blue: 0.66) : Color(red: 1.0, green: 0.45, blue: 0.42))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func gateMessage(_ gate: SigningGateResult) -> String {
+        switch gate {
+        case .loaded:
+            return "Conteneur chargé depuis Frameworks/"
+        case .failed(let message):
+            return "Chargement refusé — \(message)"
+        }
     }
 
     private var statusColor: Color {
