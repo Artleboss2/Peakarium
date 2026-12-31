@@ -1,13 +1,17 @@
 # Building and installing on the Mac (xtool + Sideloadly)
 
 What this tree builds today: the Peakarium shell IPA with the home screen
-(milestone 0), plus the milestone 1 signing gate harness. Converter v0
-(`tools/converter`) turns the probe fixture into a Mach-O container;
-`peakarium signing-gate` adds it to `Frameworks/` in the xtool-built app and
-zips a test IPA, and the shell reports whether `dlopen` loaded it. The runtime
-engine and the full probe app do not exist yet. The signing gate still has to
-be built, signed with Sideloadly, and checked on the iPhone 11 as described
-below.
+(milestone 0), the milestone 1 signing gate harness, and unsigned IPAs from
+an APK with the build command. Converter v0 (`tools/converter`) turns the
+probe fixture or an APK's arm64-v8a libraries into Mach-O containers;
+`peakarium signing-gate` adds the probe container to `Frameworks/` in the
+xtool-built app and zips a test IPA, and the shell reports whether `dlopen`
+loaded it. `peakarium build <apk>` stages converted libraries, `assets/` and
+`peakarium.json` and zips an unsigned IPA against a prebuilt app bundle. The
+runtime engine cores (`engine/loader`, `engine/syscall`) are tested on the
+build machine but not yet wired into the app; the full probe app does not
+exist yet. The signing gate still has to be built, signed with Sideloadly,
+and checked on the iPhone 11 as described below.
 
 <p align="center">
   <img src="images/building-flow.svg" alt="Five steps: prepare the Mac, clone and check, build the shell, stage the signing gate IPA, and check on the iPhone 11" width="100%">
@@ -73,11 +77,15 @@ swift test
 # 4. Converter v0: build and test (clang++ from the Command Line Tools)
 make -C tools/converter test
 
-# 5. Build the shell IPA
+# 5. Loader and syscall cores v0 (C++20, no Xcode needed)
+make -C engine/loader test
+make -C engine/syscall test
+
+# 6. Build the shell IPA
 xtool dev build --ipa --configuration release
 ```
 
-Step 5 writes the app to `xtool/Peakarium.app` and the IPA to
+Step 6 writes the app to `xtool/Peakarium.app` and the IPA to
 `xtool/Peakarium.ipa` (the command prints the path). The build is unsigned;
 that is expected.
 
@@ -108,6 +116,35 @@ the app bundle, adds `Frameworks/libprobe.dylib`, and zips
 The IPA contains no manifest, so the shell still shows its base home screen.
 The `Signing gate` line on the screen reports the `dlopen` result after
 Sideloadly signs and installs it (see the steps below).
+
+## Build an APK into an IPA (milestone 1, step 5)
+
+`peakarium build` turns an arm64-v8a APK into an unsigned IPA using the
+prebuilt app bundle and converter:
+
+```sh
+# 1. Build the converter and the shell app
+make -C tools/converter
+xtool dev build --ipa --configuration release
+
+# 2. Inspect, plan, convert, stage and package
+PYTHONPATH=tools/peakarium python3 -m peakarium build /path/to/app.apk \
+  --entry-library libmain.so
+```
+
+Defaults: `--app xtool/Peakarium.app`, `--converter
+tools/converter/build/peakarium-converter`, `--output
+xtool/Peakarium-<package>.ipa`, `--graphics angle-metal` (`angle-vulkan` and
+`moltenvk` are also accepted). Each arm64-v8a `.so` becomes
+`Frameworks/<name>.dylib`; APK `assets/` go to `Payload/` inside the app
+bundle; the command writes `peakarium.json` at the bundle root. The IPA is
+unsigned; Sideloadly signs it like the other IPAs.
+
+v0 limits: the application label must be a literal string (a label by
+resource ID needs `resources.arsc`, not implemented yet); `entryLibrary` is
+null unless `--entry-library` names one of the APK libraries; split APKs and
+OBB are not handled. The runtime is not wired yet, so the installed app
+shows the ready application on the home screen but cannot start it.
 
 ## Install with Sideloadly
 
