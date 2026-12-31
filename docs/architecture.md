@@ -170,8 +170,12 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   also provides virtual mounts (`/data/data/<package>` writable, `/system`
   read-only) with descriptor and file syscalls, `memfd_create`, clocks,
   futexes, `getrandom`, process ids, `prctl` thread name, minimal signal
-  mask/action state, and diagnostics for unsupported numbers. Sockets,
-  `readlinkat`, and real signal delivery return `-ENOSYS` through the
+  mask/action state, and diagnostics for unsupported numbers. `readlinkat`
+  resolves synthetic `/proc/self/cwd` and `/proc/self/fd/<n>` links (open
+  descriptors return their virtual paths; standard descriptors 0/1/2 return
+  `/dev/stdin`, `/dev/stdout`, `/dev/stderr`); existing non-symlinks return
+  `-EINVAL`, host symlinks return `-ENOSYS`, and other `/proc` entries stay
+  missing. Sockets and real signal delivery return `-ENOSYS` through the
   unsupported dispatcher and are counted; symlinks are never followed in
   guest mounts.
 
