@@ -10,6 +10,10 @@ The build tool turns one APK into one self-contained IPA. The user installs
 that IPA with Sideloadly and opens it. Nothing else is installed, imported, or
 configured on the iPhone.
 
+The build tool includes a local upload page (`peakarium desk`) with an APK
+button. It runs on the computer, listens on `127.0.0.1` only, and uses the
+same one-shot build. Nothing is translated on the iPhone.
+
 <p align="center">
   <img src="images/product-shape.svg" alt="One APK converted by the Peakarium build tool, signed with Sideloadly and installed on the iPhone 11, plus what is not in version 1" width="100%">
 </p>
@@ -88,7 +92,9 @@ converted libraries, the app's assets, and `peakarium.json`.
   Play Integrity.
 - Multiple apps at once, background services, launchers, keyboards, system
   roles.
-- On-device APK import (needs the signing key; see "Why this shape").
+- On-device APK import or on-device translation (needs the signing key and
+  JIT; see "Why this shape"). The upload button lives on the computer, in
+  `peakarium desk`.
 - Device rooting, anti-cheat bypass, DRM bypass, region or payment bypass.
 - An App Store release.
 
