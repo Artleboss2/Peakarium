@@ -41,8 +41,11 @@ struct SyscallConfig {
 /// - mremap supports private anonymous mappings only (grow with
 ///   MREMAP_MAYMOVE, shrink in place); shared, file-backed, MREMAP_FIXED and
 ///   MREMAP_DONTUNMAP forms return -ENOSYS directly;
-/// - sockets, readlinkat and signal delivery are not implemented and return
-///   -ENOSYS (counted when they reach the default dispatcher);
+/// - readlinkat resolves only synthetic /proc/self/cwd and /proc/self/fd/<n>
+///   links (open descriptors return their virtual paths); host symlinks
+///   return -ENOSYS and existing non-symlinks return -EINVAL;
+/// - sockets and real signal delivery are not implemented and return -ENOSYS
+///   (counted when they reach the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
 ///   overflow are rejected with -EFAULT, arbitrary bad pointers are not
 ///   probed.
