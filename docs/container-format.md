@@ -5,6 +5,10 @@ that maps the container, sets up the per-thread block and fills the syscall
 slot comes next; this file is the contract between the converter and the
 loader.
 
+<p align="center">
+  <img src="images/container-layout.svg" alt="Mach-O container layout on 16 KiB pages: TEXT, guest segments, PEAKARIUM_TEXT islands, PEAKARIUM_DATA metadata, LINKEDIT, and the per-thread block" width="100%">
+</p>
+
 ## Mach-O dylib
 
 A converter v0 output is a 64-bit little-endian Mach-O dylib (`MH_DYLIB`) for
@@ -45,6 +49,10 @@ writable and executable (W^X is a hard rule).
 
 The header starts at the first byte of `__PEAKARIUM_DATA`. All fields are
 little-endian.
+
+<p align="center">
+  <img src="images/container-metadata.svg" alt="PKRMACH1 header fields, N guest descriptors, padding and syscall slot, with the 32-byte descriptor layout" width="100%">
+</p>
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -96,6 +104,10 @@ with `B site+4`, so execution resumes at the instruction after the site.
 Nothing else moves: PC-relative literals, ADRP pages and branches inside the
 function stay valid (PC-relative `x18` instructions rebuild their own target
 inside their island).
+
+<p align="center">
+  <img src="images/x18-islands.svg" alt="Site to island and back flow, per-thread block, and x18 island variants" width="100%">
+</p>
 
 | Original instruction | Island |
 | --- | --- |
