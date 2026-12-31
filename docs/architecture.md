@@ -148,11 +148,16 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   AArch64 dynamic tables, orders `DT_NEEDED` groups, resolves symbols with
   GNU/SysV hashes and version definitions/requirements, and applies data-only
   relocations (`RELATIVE`, `ABS64`, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`,
-  `COPY` from guest providers, `TLS_TPREL64`, `TLS_DTPREL64`, and `DT_RELR`).
+  `COPY` from guest providers, `TLS_TPREL64`, `TLS_DTPREL64`, `DT_RELR`, and
+  APS2 packed relocations from `DT_ANDROID_RELA`/`DT_ANDROID_RELASZ`).
   Writes to executable guest segments and text relocations are refused.
-  `dlsym` and image iteration are exposed; guest init functions and
-  IRELATIVE resolvers are not executed by the core. APS2 packed relocations
-  are detected and refused explicitly (planned next).
+  APS2 tables are structurally validated before any relocation is applied
+  (magic, SLEB128 bounds, group sizes and flags, offset/addend overflow,
+  16M-relocation cap); the following apply pass uses the same relocation path
+  as `DT_RELA` (a failure during apply is not rolled back, as for `DT_RELA`).
+  Android `REL` and Android `RELR` tags are refused with explicit errors.
+  `dlsym` and image iteration are exposed; guest init functions and IRELATIVE
+  resolvers are not executed by the core.
 - **Syscall layer v0** implements the Linux AArch64 syscall ABI: memory
   (`mmap`, `munmap`, `mprotect`, `mremap`, `brk`) with `PROT_EXEC` always
   refused. `mmap` handles anonymous mappings, maps host files directly
