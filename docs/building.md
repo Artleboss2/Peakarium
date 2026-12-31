@@ -1,9 +1,11 @@
 # Building and installing on the Mac (xtool + Sideloadly)
 
-What this tree builds today (milestone 0): the Peakarium shell IPA with the
-home screen. It has no runtime engine yet. Use it to validate the toolchain
-and install flow on the iPhone 11; the first IPA with real native code
-arrives at milestone 1 (`docs/roadmap.md`).
+What this tree builds today: the Peakarium shell IPA with the home screen
+(milestone 0). Milestone 1 has started with the build-time converter v0
+(`tools/converter`), which builds and passes its tests on this machine; the
+runtime engine and the probe app do not exist yet. Use the shell IPA to
+validate the toolchain and install flow on the iPhone 11; the first IPA with
+real native code arrives later in milestone 1 (`docs/roadmap.md`).
 
 ## One thing about xtool and Xcode
 
@@ -37,8 +39,6 @@ Expected versions: Xcode 27.1 (or newer), Swift 6.4, xtool 2.x.
 ## Get the code
 
 The Peakarium repository is https://github.com/Artleboss2/Peakarium.
-Until the current branch is pushed, ask for the branch to be pushed or copy
-the workspace folder to the Mac.
 
 ```sh
 git clone https://github.com/Artleboss2/Peakarium.git
@@ -62,11 +62,14 @@ cd ../..
 # 3. Core model tests (macOS Swift toolchain)
 swift test
 
-# 4. Build the shell IPA
+# 4. Converter v0: build and test (clang++ from the Command Line Tools)
+make -C tools/converter test
+
+# 5. Build the shell IPA
 xtool dev build --ipa --configuration release
 ```
 
-Step 4 writes the app to `xtool/Peakarium.app` and the IPA to
+Step 5 writes the app to `xtool/Peakarium.app` and the IPA to
 `xtool/Peakarium.ipa` (the command prints the path). The build is unsigned;
 that is expected.
 
