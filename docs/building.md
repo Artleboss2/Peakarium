@@ -157,11 +157,30 @@ xtool/Peakarium-<package>.ipa`, `--graphics angle-metal` (`angle-vulkan` and
 bundle; the command writes `peakarium.json` at the bundle root. The IPA is
 unsigned; Sideloadly signs it like the other IPAs.
 
-v0 limits: the application label must be a literal string (a label by
-resource ID needs `resources.arsc`, not implemented yet); `entryLibrary` is
-null unless `--entry-library` names one of the APK libraries; split APKs and
-OBB are not handled. The runtime is not wired yet, so the installed app
-shows the ready application on the home screen but cannot start it.
+To use the local upload button instead of the command line, run:
+
+```sh
+PYTHONPATH=tools/peakarium python3 -m peakarium desk
+```
+
+<p align="center">
+  <img src="images/desk-preview.png" alt="Page locale Peakarium desk : bouton Choisir l’APK, zone de dépôt et bouton Créer l’IPA" width="100%">
+</p>
+
+It opens `http://127.0.0.1:8765/` (pass `--no-open` to skip opening the
+browser). Choose or drop an APK, click **Créer l’IPA**, then download the
+finished IPA from the page. The page binds to loopback only and warns if the
+app bundle or converter is missing. It runs the same build as the command
+above; `--app`, `--converter`, `--entry-library`, `--output-dir`,
+`--graphics` and `--port` change its options and port.
+
+v0 limits: the application label may be literal text or a resource reference
+resolved from `resources.arsc` (default configuration first, locale
+fallback); icons and other resource references are not handled yet;
+`entryLibrary` is null unless `--entry-library` names one of the APK
+libraries; split APKs and OBB are not handled. The runtime is not wired yet,
+so the installed app shows the ready application on the home screen but
+cannot start it.
 
 ## Install with Sideloadly
 
