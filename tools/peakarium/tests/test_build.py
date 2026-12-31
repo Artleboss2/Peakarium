@@ -14,6 +14,7 @@ from pathlib import Path
 
 from peakarium.build import BuildError, build_apk, default_output_path
 from peakarium.cli import main
+from tests.arsc_fixture import TYPE_STRING, TypeChunk, build_arsc
 from tests.axml_fixture import Document, Node, android, build_manifest, plain
 
 
@@ -65,6 +66,7 @@ def make_apk(
     other_abis: tuple[str, ...] = ("armeabi-v7a",),
     assets: dict[str, bytes] | None = None,
     manifest: bytes | None = None,
+    resources: bytes | None = None,
 ) -> Path:
     if arm64 is None:
         arm64 = {"libmain.so": b"\x7fELF" + b"\0" * 120}
@@ -79,6 +81,8 @@ def make_apk(
             archive.writestr(f"lib/{abi}/libmain.so", b"\x7fELF" + b"\0" * 120)
         for relative, content in assets.items():
             archive.writestr(f"assets/{relative}", content)
+        if resources is not None:
+            archive.writestr("resources.arsc", resources)
         archive.writestr("classes.dex", b"dex")
     return path
 
@@ -123,7 +127,7 @@ def custom_manifest(*, package: str | None = "com.example.probe", label: object 
     application_attributes = []
     if label is not None:
         if isinstance(label, int):
-            application_attributes.append(android("label", label, "int"))
+            application_attributes.append(android("label", label, "reference"))
         else:
             application_attributes.append(android("label", str(label)))
     root = Node(
@@ -320,7 +324,7 @@ class BuildTests(unittest.TestCase):
             self.directory, manifest=custom_manifest(label=None), other_abis=()
         )
         converter, _ = make_converter(self.directory, payload=self.payload)
-        with self.assertRaisesRegex(BuildError, "resources.arsc"):
+        with self.assertRaisesRegex(BuildError, "label is missing"):
             build_apk(apk=apk, app=self.app, converter=converter, output=self.output)
         self.assertFalse(self.output.exists())
 
@@ -329,11 +333,11 @@ class BuildTests(unittest.TestCase):
             self.directory, manifest=custom_manifest(label=""), other_abis=()
         )
         converter, _ = make_converter(self.directory, payload=self.payload)
-        with self.assertRaisesRegex(BuildError, "resources.arsc"):
+        with self.assertRaisesRegex(BuildError, "label is missing"):
             build_apk(apk=apk, app=self.app, converter=converter, output=self.output)
         self.assertFalse(self.output.exists())
 
-    def test_resource_label_is_refused(self) -> None:
+    def test_resource_label_is_refused_without_arsc(self) -> None:
         apk = make_apk(
             self.directory, manifest=custom_manifest(label=0x7F010001), other_abis=()
         )
@@ -341,6 +345,24 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, "resources.arsc"):
             build_apk(apk=apk, app=self.app, converter=converter, output=self.output)
         self.assertFalse(self.output.exists())
+
+    def test_resource_label_is_resolved_from_arsc(self) -> None:
+        resources = build_arsc(
+            ["Probe APK"],
+            [TypeChunk(type_id=1, entries={1: (TYPE_STRING, 0)})],
+        )
+        apk = make_apk(
+            self.directory,
+            manifest=custom_manifest(label=0x7F010001),
+            resources=resources,
+            other_abis=(),
+        )
+        converter, _ = make_converter(self.directory, payload=self.payload)
+        report = build_apk(apk=apk, app=self.app, converter=converter, output=self.output)
+        self.assertEqual(report.package, "com.example.probe")
+        with zipfile.ZipFile(self.output) as archive:
+            manifest = json.loads(archive.read("Payload/Peakarium.app/peakarium.json"))
+        self.assertEqual(manifest["label"], "Probe APK")
 
     def test_entry_library_must_exist_in_apk(self) -> None:
         apk = make_apk(self.directory, other_abis=())
