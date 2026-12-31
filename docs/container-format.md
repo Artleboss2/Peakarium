@@ -106,9 +106,10 @@ creation.
   A64 instruction that names `x18` in a general-purpose register field makes
   the converter refuse the library (reason gives the count and the first
   address), and no container is written. SVE and SME encodings are not
-  decoded, so an `x18` operand inside SVE/SME code is not seen (the A13 has no
-  SVE/SME). The word-level scan can also refuse a literal-pool word that
-  happens to decode as an `x18` use.
+  decoded; any instruction in those encoding spaces is refused because the
+  iPhone 11 A13 does not implement SVE/SME, which also stops SVE/SME code
+  that uses `x18`. The word-level scan can also refuse a literal-pool word
+  that happens to decode as an `x18` use or an SVE/SME instruction.
 - Guest relocations are not applied by the converter; the loader applies them
   to data pages only.
 - The container is unsigned; the milestone 1 signing gate decides how it is
