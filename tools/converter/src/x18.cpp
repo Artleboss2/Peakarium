@@ -115,6 +115,17 @@ X18Info analyze_branch_or_system(uint32_t word) {
         if (info.uses && (is_mrs_tpidrro_el0(word) || is_msr_tpidrro_el0(word))) {
             info.unsupported_tp = true;
         }
+        // SYSP, MRRS and MSRR access the implicit register pair (Rt, Rt+1).
+        // A pair starting at x17 or x18 covers x18.
+        const bool system_pair = matches(word, 0xFFD80000u, 0xD5480000u) ||
+                                 matches(word, 0xFFD00000u, 0xD5500000u);
+        if (system_pair) {
+            const unsigned rt = bits(word, 0, 5);
+            if (rt == 17u || rt == 18u) {
+                info.uses = true;
+                info.multi_register = true;
+            }
+        }
     }
     return info;
 }
@@ -191,15 +202,27 @@ X18Info analyze_dp_reg(uint32_t word) {
 // Data Processing -- Scalar Floating-Point and Advanced SIMD (bits 28:25 = x111).
 X18Info analyze_fp_simd(uint32_t word) {
     X18Info info;
-    // Conversion between floating-point and integer. SCVTF, UCVTF and FMOV
-    // (GPR to FP) read Rn; the other forms write Rd. The FP operand is not a
-    // GPR even when its register number is 18.
+    // Conversion between floating-point and integer, and FMOV between a GPR
+    // and an FP/SIMD register. This encoding group also contains the
+    // FEAT_FPRCVT rows (both operands are FP/SIMD registers). Only the rows
+    // below have a GPR operand; the FP operand's register number is not a GPR
+    // use even when it is 18.
     if (matches(word, 0x5F20FC00u, 0x1E200000u)) {
+        const unsigned rmode = bits(word, 19, 2);
         const unsigned opcode = bits(word, 16, 3);
-        if (opcode == 2u || opcode == 3u || opcode == 7u) {
-            add_field(word, 5, info);
-        } else {
+        // GPR destination Rd: FP-to-integer conversions, FMOV FP->GPR
+        // (rmode 0, or 1 for the high-lane form) and FJCVTZS (rmode 3);
+        // rmode 2 opcode 6 is the FEAT_FPRCVT FCVTZS scalar-FP form.
+        const bool gpr_dest = opcode <= 1u ||
+                              (rmode == 0u && (opcode == 4u || opcode == 5u)) ||
+                              (opcode == 6u && rmode != 2u);
+        // GPR source Rn: integer-to-FP conversions and FMOV GPR->FP.
+        const bool gpr_source = (rmode == 0u && (opcode == 2u || opcode == 3u)) ||
+                                ((rmode == 0u || rmode == 1u) && opcode == 7u);
+        if (gpr_dest) {
             add_field(word, 0, info);
+        } else if (gpr_source) {
+            add_field(word, 5, info);
         }
         return info;
     }
@@ -492,35 +515,50 @@ uint32_t substitute_x18_fields(uint32_t word, const X18Info& info, unsigned reg)
     return word;
 }
 
+bool x18_pc_relative_target(uint32_t word, X18PcRelative which, uint64_t old_pc,
+                            uint64_t& target) {
+    if (which == X18PcRelative::None) return false;
+    if (which == X18PcRelative::Adr || which == X18PcRelative::Adrp) {
+        const uint32_t immlo = (word >> 29) & 3U;
+        const uint32_t immhi = (word >> 5) & 0x7FFFFU;
+        int64_t imm = static_cast<int64_t>((immhi << 2) | immlo);
+        if ((imm & (int64_t(1) << 20)) != 0) imm -= (int64_t(1) << 21);
+        if (which == X18PcRelative::Adr) {
+            const int64_t value = static_cast<int64_t>(old_pc) + imm;
+            if (value < 0) return false;
+            target = static_cast<uint64_t>(value);
+            return true;
+        }
+        const int64_t old_page = static_cast<int64_t>(old_pc & ~uint64_t(0xFFF));
+        const int64_t page = old_page + imm * 4096;
+        if (page < 0) return false;
+        target = static_cast<uint64_t>(page);
+        return true;
+    }
+    // LDR literal: imm19 holds a signed word offset from the instruction.
+    int64_t imm19 = static_cast<int64_t>((word >> 5) & 0x7FFFFU);
+    if ((imm19 & (int64_t(1) << 18)) != 0) imm19 -= (int64_t(1) << 19);
+    const int64_t value = static_cast<int64_t>(old_pc) + imm19 * 4;
+    if (value < 0) return false;
+    target = static_cast<uint64_t>(value);
+    return true;
+}
+
 bool rewrite_x18_instruction(uint32_t word, const X18Info& info, unsigned reg,
                              uint64_t old_pc, uint64_t new_pc, uint32_t& out) {
     if (info.pc_relative == X18PcRelative::None) {
         out = substitute_x18_fields(word, info, reg);
         return true;
     }
-    if (info.pc_relative == X18PcRelative::Adr ||
-        info.pc_relative == X18PcRelative::Adrp) {
-        const uint32_t immlo = (word >> 29) & 3U;
-        const uint32_t immhi = (word >> 5) & 0x7FFFFU;
-        int64_t imm = static_cast<int64_t>((immhi << 2) | immlo);
-        if ((imm & (int64_t(1) << 20)) != 0) imm -= (int64_t(1) << 21);
-        if (info.pc_relative == X18PcRelative::Adr) {
-            const int64_t target = static_cast<int64_t>(old_pc) + imm;
-            if (target < 0) return false;
-            return encode_adr(new_pc, static_cast<uint64_t>(target), reg, out);
-        }
-        // ADRP: reach the same 4 KiB page from the new PC.
-        const int64_t old_page = static_cast<int64_t>(old_pc & ~uint64_t(0xFFF));
-        const int64_t target_page = old_page + imm * 4096;
-        if (target_page < 0) return false;
-        return encode_adrp(new_pc, static_cast<uint64_t>(target_page), reg, out);
+    uint64_t target = 0;
+    if (!x18_pc_relative_target(word, info.pc_relative, old_pc, target)) return false;
+    if (info.pc_relative == X18PcRelative::Adr) {
+        return encode_adr(new_pc, target, reg, out);
     }
-    // LDR literal: imm19 holds a signed word offset from the instruction.
-    int64_t imm19 = static_cast<int64_t>((word >> 5) & 0x7FFFFU);
-    if ((imm19 & (int64_t(1) << 18)) != 0) imm19 -= (int64_t(1) << 19);
-    const int64_t target = static_cast<int64_t>(old_pc) + imm19 * 4;
-    if (target < 0) return false;
-    const int64_t delta = target - static_cast<int64_t>(new_pc);
+    if (info.pc_relative == X18PcRelative::Adrp) {
+        return encode_adrp(new_pc, target, reg, out);
+    }
+    const int64_t delta = static_cast<int64_t>(target) - static_cast<int64_t>(new_pc);
     if (delta % 4 != 0 || delta / 4 < -(int64_t(1) << 18) ||
         delta / 4 > (int64_t(1) << 18) - 1) {
         return false;
