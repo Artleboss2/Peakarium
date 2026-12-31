@@ -1,7 +1,8 @@
 # Architecture
 
 Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`),
-the signing gate harness, `peakarium build`, the loader v0 core
+the signing gate harness, `peakarium build` (with `resources.arsc` label
+resolution), the local `peakarium desk` upload page, the loader v0 core
 (`engine/loader`) and the syscall layer v0 core (`engine/syscall`) exist;
 paths marked "planned" do not exist yet. The engine cores are portable C++20
 with tests on the build machine, not yet wired into the xtool app or run on
@@ -20,6 +21,7 @@ the iPhone.
 | D7 | One app per process, one IPA per app. | ART and loaded libraries cannot be unloaded safely; the build tool already produces a dedicated IPA. |
 | D8 | App files live in the app container; Android paths are virtual. | No root file-system image and no Android users. |
 | D9 | Missing APIs are reported and refused, never faked silently. | A silent stub hides incompatibility and produces crashes far from the cause. |
+| D10 | Convert the whole app once at build time; no on-device APK upload or on-the-fly translation. The computer page `peakarium desk` turns one uploaded APK into one unsigned IPA. | One complete IPA is simpler, can be shared, and needs no code generation on the phone. On-the-fly translation would violate C1 (no JIT) and C2 (the signing key stays on the computer). |
 
 ## Two sides
 
@@ -34,13 +36,22 @@ the iPhone.
 `peakarium` is a Python 3 command-line tool (standard library only). It
 inspects APKs (`inspect`), stages the milestone 1 signing-gate IPA
 (`signing-gate`: convert the probe fixture, add `Frameworks/libprobe.dylib`,
-and zip the xtool-built app), and builds an unsigned IPA from an APK
-(`build`). Heavy conversion code is the separate native tool called by it.
+and zip the xtool-built app), builds an unsigned IPA from an APK (`build`),
+and serves a local upload page (`desk`). Heavy conversion code is the separate
+native tool called by it.
+
+The `desk` command is the only listening socket. It is a standard-library
+loopback HTTP server (`127.0.0.1`, default port 8765): it adds no package,
+makes no external network call, serves one embedded HTML page with a strict
+Content-Security-Policy, and starts the same `build_apk` job after an upload.
+This reason is recorded here because `tools/peakarium` otherwise makes no
+network calls.
 
 Stages of `peakarium build` (milestone 1; v0 exists):
 
-1. **Inspect**: parse the manifest, libraries, assets, and resources.
-   Refuse early with every reason at once when a library cannot be converted.
+1. **Inspect**: parse the manifest, libraries, assets, and the application
+   label string from `resources.arsc`. Refuse early with every reason at once
+   when a library cannot be converted.
 2. **Plan**: choose the graphics backend, the set of native libraries to
    embed, and the entry library when named. Write `peakarium.json`.
 3. **Convert**: for each arm64-v8a `.so`, rewrite the instructions that cannot
@@ -60,11 +71,20 @@ binary (`--converter`). It converts every arm64-v8a `.so` to
 `Frameworks/<name without .so>.dylib` (the manifest keeps the original `.so`
 names for the loader), extracts `assets/` into `Payload/`, writes
 `peakarium.json` with the requested graphics backend, and zips the unsigned
-IPA. It refuses APKs without a package or arm64 code, and APKs whose label
-is missing or a resource reference (`resources.arsc` resolution is not
-implemented yet). `entryLibrary` stays null unless `--entry-library` names
-one of the APK libraries. Building the app shell with xtool and packaging
-the probe app remain to do.
+IPA. It resolves a literal application label, or one referenced by resource
+ID from `resources.arsc`: default configuration first, locale fallback,
+dense / 16-bit-offset / sparse type entries, standard and compact simple
+entries, and reference chains up to 8. It refuses APKs without a package or
+arm64 code, and APKs whose label is missing or cannot be resolved. Icons and
+other resource references remain for later. `entryLibrary` stays null unless
+`--entry-library` names one of the APK libraries. Building the app shell with
+xtool and packaging the probe app remain to do.
+
+The `desk` command wraps this pipeline in a local page: choose or drop an APK,
+follow the job, then download the unsigned IPA (`--entry-library` is passed
+through to the build). A failed job shows the build error and writes no IPA.
+The page warns when the app bundle or converter is missing. It converts the whole app once on the computer; nothing is translated
+on the iPhone.
 
 ### Device side (iPhone, Darwin ABI host + Android ABI guest)
 
@@ -301,7 +321,7 @@ Peakarium/
 ├── Sources/PeakariumCore/      manifest model and rules
 ├── Support/                    Info.plist, icon
 ├── Tests/PeakariumCoreTests/
-├── tools/peakarium/            build-time CLI and its tests
+├── tools/peakarium/            build-time CLI, local upload page and tests
 ├── tools/converter/            native converter v0 (C++20, ELF to Mach-O)
 ├── docs/
 └── engine/
