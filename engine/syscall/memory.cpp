@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Guest memory syscalls: mmap, munmap, mprotect and brk.
+// Guest memory syscalls: mmap, munmap, mprotect, mremap and brk.
 //
 // Guest allocations are ordinary host mappings managed by this layer. The
 // layer never creates or returns executable memory: PROT_EXEC is refused and
@@ -9,8 +9,14 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <limits>
+#include <memory>
 #include <sys/mman.h>
 #include <utility>
+#include <vector>
 
 namespace peakarium::syscall {
 namespace {
@@ -49,6 +55,26 @@ bool valid_guest_protection(std::uint64_t prot, std::int64_t& error) {
     return true;
 }
 
+// mprotect splits records at range edges. Merge adjacent records that became
+// identical again so later whole-mapping calls (mremap, mprotect) see one
+// contiguous mapping.
+void merge_compatible_mappings(std::map<std::uint64_t, Mapping>& mappings) {
+    auto iterator = mappings.begin();
+    while (iterator != mappings.end()) {
+        const auto next = std::next(iterator);
+        if (next == mappings.end()) break;
+        const Mapping& left = iterator->second;
+        const Mapping& right = next->second;
+        if (left.base + left.length == right.base && left.prot == right.prot &&
+            left.shared == right.shared && left.anonymous == right.anonymous) {
+            iterator->second.length += right.length;
+            mappings.erase(next);
+            continue;
+        }
+        ++iterator;
+    }
+}
+
 }  // namespace
 
 std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args) {
@@ -73,14 +99,11 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
     }
 
     if (number == linux_abi::kSysMmap) {
-        const std::uint64_t address_hint = args[0];
         const std::uint64_t length = args[1];
         const std::uint64_t prot = args[2];
         const std::uint64_t flags = args[3];
-        const std::uint64_t fd = args[4];
+        const int fd = static_cast<int>(static_cast<std::int32_t>(args[4]));
         const std::uint64_t offset = args[5];
-        (void)address_hint;
-        (void)fd;
 
         if (length == 0) return -linux_abi::kEinval;
         std::int64_t prot_error = 0;
@@ -92,10 +115,6 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
             linux_abi::kMapStack | linux_abi::kMapHugeTLB | linux_abi::kMapLocked |
             linux_abi::kMapNoreserve | linux_abi::kMapFixedNoreplace;
         if ((flags & ~known_flags) != 0) return -linux_abi::kEinval;
-        if ((flags & linux_abi::kMapAnonymous) == 0) {
-            // File-backed mappings are not part of v0.
-            return -linux_abi::kEnosys;
-        }
         if ((flags & (linux_abi::kMapFixed | linux_abi::kMapFixedNoreplace)) != 0) {
             // v0 never maps at a guest-chosen host address.
             return -linux_abi::kEnosys;
@@ -109,16 +128,68 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
             return -linux_abi::kEinval;
         }
         if (offset % page_size != 0) return -linux_abi::kEinval;
+        if (offset > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return -linux_abi::kEoverflow;
+        }
 
         std::uint64_t rounded = 0;
         const std::int64_t aligned = align_up(length, page_size, rounded);
         if (aligned != 0) return aligned;
 
-        const int host_flags =
-            ((flags & linux_abi::kMapShared) != 0 ? MAP_SHARED : MAP_PRIVATE) |
-            host_anon_flag();
-        void* mapping = ::mmap(nullptr, static_cast<std::size_t>(rounded),
-                               host_protection(prot), host_flags, -1, 0);
+        const bool anonymous = (flags & linux_abi::kMapAnonymous) != 0;
+        const bool shared = (flags & linux_abi::kMapShared) != 0;
+        const int host_prot = host_protection(prot);
+        std::shared_ptr<OpenFile> file;
+        void* mapping = MAP_FAILED;
+
+        if (anonymous) {
+            const int host_flags = (shared ? MAP_SHARED : MAP_PRIVATE) | host_anon_flag();
+            mapping = ::mmap(nullptr, static_cast<std::size_t>(rounded), host_prot,
+                             host_flags, -1, 0);
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                const auto iterator = fds.find(fd);
+                if (iterator == fds.end()) return -linux_abi::kEbadf;
+                file = iterator->second;
+            }
+            if (!file) return -linux_abi::kEbadf;
+            if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEnodev;
+            if (file->kind == OpenFile::Kind::HostFile) {
+                if (file->host_fd < 0) return -linux_abi::kEbadf;
+                const int host_flags = shared ? MAP_SHARED : MAP_PRIVATE;
+                mapping = ::mmap(nullptr, static_cast<std::size_t>(rounded), host_prot,
+                                 host_flags, file->host_fd,
+                                 static_cast<off_t>(offset));
+            } else {
+                // Memfd: readable private mappings are served as a snapshot;
+                // shared memfd mappings are not coherent with read/write yet.
+                if (shared) return -linux_abi::kEnosys;
+                mapping = ::mmap(nullptr, static_cast<std::size_t>(rounded),
+                                 PROT_READ | PROT_WRITE, MAP_PRIVATE | host_anon_flag(),
+                                 -1, 0);
+                if (mapping != MAP_FAILED) {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    const std::uint64_t start = offset;
+                    if (start < file->mem_data.size()) {
+                        const std::size_t available =
+                            file->mem_data.size() - static_cast<std::size_t>(start);
+                        const std::size_t take =
+                            std::min<std::size_t>(available, static_cast<std::size_t>(rounded));
+                        std::memcpy(mapping,
+                                    file->mem_data.data() + static_cast<std::size_t>(start),
+                                    take);
+                    }
+                }
+                if (mapping != MAP_FAILED && host_prot != (PROT_READ | PROT_WRITE)) {
+                    if (::mprotect(mapping, static_cast<std::size_t>(rounded), host_prot) != 0) {
+                        const int error = errno;
+                        ::munmap(mapping, static_cast<std::size_t>(rounded));
+                        return fail_host_errno(error);
+                    }
+                }
+            }
+        }
         if (mapping == MAP_FAILED) return fail_host_errno(errno);
         const std::uint64_t base =
             static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(mapping));
@@ -136,6 +207,8 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
         record.base = base;
         record.length = rounded;
         record.prot = prot & (linux_abi::kProtRead | linux_abi::kProtWrite);
+        record.shared = shared;
+        record.anonymous = anonymous;
         mappings[base] = record;
         return static_cast<std::int64_t>(base);
     }
@@ -182,6 +255,107 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
             }
         }
         return 0;
+    }
+
+    if (number == linux_abi::kSysMremap) {
+        const std::uint64_t old_address = args[0];
+        const std::uint64_t old_size = args[1];
+        const std::uint64_t new_size = args[2];
+        const std::uint64_t flags = args[3];
+        if ((flags & ~(linux_abi::kMremapMaymove | linux_abi::kMremapFixed |
+                       linux_abi::kMremapDontunmap)) != 0) {
+            return -linux_abi::kEinval;
+        }
+        if ((flags & (linux_abi::kMremapFixed | linux_abi::kMremapDontunmap)) != 0) {
+            return -linux_abi::kEnosys;
+        }
+        if (old_size == 0 || new_size == 0) return -linux_abi::kEinval;
+        if (old_address % page_size != 0) return -linux_abi::kEinval;
+        std::uint64_t old_rounded = 0;
+        std::uint64_t new_rounded = 0;
+        std::int64_t aligned = align_up(old_size, page_size, old_rounded);
+        if (aligned != 0) return aligned;
+        aligned = align_up(new_size, page_size, new_rounded);
+        if (aligned != 0) return aligned;
+        if (old_address + old_rounded < old_address) return -linux_abi::kEfault;
+
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto iterator = mappings.find(old_address);
+        if (iterator == mappings.end() || old_rounded > iterator->second.length) {
+            return -linux_abi::kEfault;
+        }
+        const Mapping mapping = iterator->second;
+        // v0 remaps only private anonymous mappings. Shared and file-backed
+        // mappings keep their host backing semantics and are refused.
+        if (!mapping.anonymous || mapping.shared) return -linux_abi::kEnosys;
+        if (new_rounded == old_rounded) return static_cast<std::int64_t>(old_address);
+
+        if (new_rounded < old_rounded) {
+            const std::uint64_t tail_address = old_address + new_rounded;
+            const std::uint64_t tail_length = old_rounded - new_rounded;
+            if (::munmap(reinterpret_cast<void*>(static_cast<std::uintptr_t>(tail_address)),
+                         static_cast<std::size_t>(tail_length)) != 0) {
+                return fail_host_errno(errno);
+            }
+            mappings.erase(old_address);
+            Mapping shrunk = mapping;
+            shrunk.length = new_rounded;
+            mappings[old_address] = shrunk;
+            if (old_rounded < mapping.length) {
+                Mapping tail = mapping;
+                tail.base = old_address + old_rounded;
+                tail.length = mapping.length - old_rounded;
+                mappings[tail.base] = tail;
+            }
+            return static_cast<std::int64_t>(old_address);
+        }
+
+        if ((flags & linux_abi::kMremapMaymove) == 0) return -linux_abi::kEnomem;
+        void* moved = ::mmap(nullptr, static_cast<std::size_t>(new_rounded),
+                             PROT_READ | PROT_WRITE, MAP_PRIVATE | host_anon_flag(), -1, 0);
+        if (moved == MAP_FAILED) return fail_host_errno(errno);
+        const int target_prot = host_protection(mapping.prot);
+        const bool old_readable = (mapping.prot & linux_abi::kProtRead) != 0;
+        if (!old_readable &&
+            ::mprotect(reinterpret_cast<void*>(static_cast<std::uintptr_t>(old_address)),
+                       static_cast<std::size_t>(old_rounded), PROT_READ) != 0) {
+            const int error = errno;
+            ::munmap(moved, static_cast<std::size_t>(new_rounded));
+            return fail_host_errno(error);
+        }
+        std::memcpy(moved, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(old_address)),
+                    static_cast<std::size_t>(old_rounded));
+        if (::mprotect(moved, static_cast<std::size_t>(new_rounded), target_prot) != 0) {
+            const int error = errno;
+            if (!old_readable) {
+                ::mprotect(reinterpret_cast<void*>(static_cast<std::uintptr_t>(old_address)),
+                           static_cast<std::size_t>(old_rounded), host_protection(mapping.prot));
+            }
+            ::munmap(moved, static_cast<std::size_t>(new_rounded));
+            return fail_host_errno(error);
+        }
+        if (::munmap(reinterpret_cast<void*>(static_cast<std::uintptr_t>(old_address)),
+                     static_cast<std::size_t>(old_rounded)) != 0) {
+            const int error = errno;
+            if (!old_readable) {
+                ::mprotect(reinterpret_cast<void*>(static_cast<std::uintptr_t>(old_address)),
+                           static_cast<std::size_t>(old_rounded), host_protection(mapping.prot));
+            }
+            ::munmap(moved, static_cast<std::size_t>(new_rounded));
+            return fail_host_errno(error);
+        }
+        mappings.erase(old_address);
+        Mapping grown = mapping;
+        grown.base = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(moved));
+        grown.length = new_rounded;
+        mappings[grown.base] = grown;
+        if (old_rounded < mapping.length) {
+            Mapping tail = mapping;
+            tail.base = old_address + old_rounded;
+            tail.length = mapping.length - old_rounded;
+            mappings[tail.base] = tail;
+        }
+        return static_cast<std::int64_t>(grown.base);
     }
 
     if (number == linux_abi::kSysMprotect) {
@@ -234,7 +408,9 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
             if (::mprotect(reinterpret_cast<void*>(static_cast<std::uintptr_t>(overlap_start)),
                            static_cast<std::size_t>(overlap_end - overlap_start),
                            new_host_prot) != 0) {
-                return fail_host_errno(errno);
+                const int error = errno;
+                merge_compatible_mappings(mappings);
+                return fail_host_errno(error);
             }
             mappings.erase(base);
             if (base < overlap_start) {
@@ -254,6 +430,7 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
                 mappings.emplace(overlap_end, right);
             }
         }
+        merge_compatible_mappings(mappings);
         return 0;
     }
 
