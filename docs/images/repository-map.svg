@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620" role="img" aria-labelledby="title desc">
+  <title id="title">Peakarium repository map</title>
+  <desc id="desc">Tree of the repository folders: app shell, core model, support, tests, Python CLI, C++ converter, docs, and the planned runtime engine.</desc>
+  <rect width="1100" height="620" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="54" font-size="30" font-weight="700" letter-spacing="-0.3">Repository map</text>
+    <text x="48" y="83" font-size="14" fill="#555555">What lives where. Build-time tools stay on the computer; the runtime will live on the iPhone.</text>
+
+    <!-- Legend -->
+    <rect x="858" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="879" y="53" font-size="12" fill="#333333">Exists today</text>
+    <rect x="990" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="1011" y="53" font-size="12" fill="#333333">Planned</text>
+
+    <line x1="48" y1="102" x2="1052" y2="102" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Root -->
+    <rect x="48" y="124" width="210" height="56" rx="10" fill="#0B0B0B"/>
+    <text x="66" y="148" font-size="16" font-weight="700" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Peakarium/</text>
+    <text x="66" y="166" font-size="10.5" fill="#E6E6E6">one IPA · one app per process</text>
+
+    <!-- Tree spine -->
+    <path d="M 258 152 L 286 152 L 286 152 L 286 530" fill="none" stroke="#0B0B0B" stroke-width="1.5"/>
+    <g stroke="#0B0B0B" stroke-width="1.5">
+      <line x1="286" y1="152" x2="330" y2="152"/>
+      <line x1="286" y1="206" x2="330" y2="206"/>
+      <line x1="286" y1="260" x2="330" y2="260"/>
+      <line x1="286" y1="314" x2="330" y2="314"/>
+      <line x1="286" y1="368" x2="330" y2="368"/>
+      <line x1="286" y1="422" x2="330" y2="422"/>
+      <line x1="286" y1="476" x2="330" y2="476"/>
+      <line x1="286" y1="530" x2="330" y2="530"/>
+    </g>
+
+    <!-- Rows -->
+    <g>
+      <rect x="330" y="130" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="149" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Sources/Peakarium/</text>
+      <text x="590" y="149" font-size="11.5" fill="#555555">SwiftUI app shell · HomeView · LaunchState UI</text>
+      <text x="348" y="164" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PeakariumApp.swift · HomeView.swift</text>
+
+      <rect x="330" y="184" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="203" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Sources/PeakariumCore/</text>
+      <text x="590" y="203" font-size="11.5" fill="#555555">Manifest model · validation rules</text>
+      <text x="348" y="218" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">LaunchManifest.swift</text>
+
+      <rect x="330" y="238" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="257" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Support/</text>
+      <text x="590" y="257" font-size="11.5" fill="#555555">App metadata and icon</text>
+      <text x="348" y="272" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Info.plist · AppIcon.png</text>
+
+      <rect x="330" y="292" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="311" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Tests/PeakariumCoreTests/</text>
+      <text x="590" y="311" font-size="11.5" fill="#555555">XCTest coverage for manifest states</text>
+      <text x="348" y="326" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">LaunchManifestTests.swift</text>
+
+      <rect x="330" y="346" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="365" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">tools/peakarium/</text>
+      <text x="590" y="365" font-size="11.5" fill="#555555">Python 3 inspect CLI · standard library only</text>
+      <text x="348" y="380" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium inspect APK</text>
+
+      <rect x="330" y="400" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="419" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">tools/converter/</text>
+      <text x="590" y="419" font-size="11.5" fill="#555555">C++20 ELF arm64 → Mach-O converter v0</text>
+      <text x="348" y="434" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">check · convert · fixtures · tests</text>
+
+      <rect x="330" y="454" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+      <text x="348" y="473" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">docs/</text>
+      <text x="590" y="473" font-size="11.5" fill="#555555">Product · architecture · roadmap · formats · build guide</text>
+      <text x="348" y="488" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">prose contracts and schemas</text>
+
+      <rect x="330" y="508" width="722" height="44" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+      <text x="348" y="527" font-size="12.5" font-weight="700" fill="#555555" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">engine/</text>
+      <text x="590" y="527" font-size="11.5" fill="#666666">Planned runtime · loader · syscalls · guest system · graphics</text>
+      <text x="348" y="542" font-size="10.5" fill="#777777" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">milestone 1+</text>
+    </g>
+
+    <text x="48" y="596" font-size="11.5" fill="#555555">Build-time tools convert on the computer; the runtime never compiles or patches code on the iPhone.</text>
+  </g>
+</svg>
