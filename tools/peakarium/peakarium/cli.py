@@ -10,6 +10,14 @@ from pathlib import Path
 
 from . import __version__
 from .apk import ApkError, ApkReport, inspect_apk
+from .signgate import (
+    PROBE_BUNDLE_PATH,
+    SigningGateError,
+    SigningGateReport,
+    stage_signing_gate,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def format_size(size: int) -> str:
@@ -68,10 +76,31 @@ def format_report(report: ApkReport) -> str:
     return "\n".join(lines)
 
 
+def format_signing_gate_report(report: SigningGateReport) -> str:
+    """Human-readable report for the staging command."""
+    probe = f"{PROBE_BUNDLE_PATH} ({format_size(report.probe_size)})"
+    ipa = (
+        f"{report.output} ({format_size(report.output_size)}, "
+        f"{report.entry_count} entries)"
+    )
+    return "\n".join(
+        (
+            "Peakarium signing gate",
+            f"  app         {report.app}",
+            f"  fixture     {report.fixture}",
+            f"  probe       {probe}",
+            f"  ipa         {ipa}",
+            "  next        drag the IPA into Sideloadly, sign it, and install it on the iPhone 11",
+        )
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="peakarium",
-        description="Peakarium build-time tools: inspect an APK before building an IPA.",
+        description=(
+            "Peakarium build-time tools: inspect an APK and stage signing-gate IPAs."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"peakarium {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -82,6 +111,34 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("apk", type=Path, help="Path to the APK file.")
     inspect_parser.add_argument(
         "--json", action="store_true", help="Print the report as JSON."
+    )
+    signing_gate_parser = subparsers.add_parser(
+        "signing-gate",
+        help="Stage the milestone 1 signing-gate IPA with Frameworks/libprobe.dylib.",
+    )
+    signing_gate_parser.add_argument(
+        "--app",
+        type=Path,
+        default=_REPO_ROOT / "xtool" / "Peakarium.app",
+        help="xtool-built app bundle (default: %(default)s).",
+    )
+    signing_gate_parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=_REPO_ROOT / "tools" / "converter" / "tests" / "fixtures" / "libprobe.so",
+        help="ELF fixture to convert (default: %(default)s).",
+    )
+    signing_gate_parser.add_argument(
+        "--converter",
+        type=Path,
+        default=_REPO_ROOT / "tools" / "converter" / "build" / "peakarium-converter",
+        help="converter binary (default: %(default)s).",
+    )
+    signing_gate_parser.add_argument(
+        "--output",
+        type=Path,
+        default=_REPO_ROOT / "xtool" / "Peakarium-signing-gate.ipa",
+        help="unsigned IPA to write (default: %(default)s).",
     )
     return parser
 
@@ -98,5 +155,18 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         else:
             print(format_report(report))
+        return 0
+    if args.command == "signing-gate":
+        try:
+            report = stage_signing_gate(
+                app=args.app,
+                fixture=args.fixture,
+                converter=args.converter,
+                output=args.output,
+            )
+        except (SigningGateError, OSError) as error:
+            print(f"peakarium: {error}", file=sys.stderr)
+            return 2
+        print(format_signing_gate_report(report))
         return 0
     return 2
