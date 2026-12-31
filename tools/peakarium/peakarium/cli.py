@@ -10,6 +10,12 @@ from pathlib import Path
 
 from . import __version__
 from .apk import ApkError, ApkReport, inspect_apk
+from .build import (
+    GRAPHICS_BACKENDS,
+    BuildError,
+    BuildReport,
+    build_apk,
+)
 from .signgate import (
     PROBE_BUNDLE_PATH,
     SigningGateError,
@@ -95,11 +101,32 @@ def format_signing_gate_report(report: SigningGateReport) -> str:
     )
 
 
+def format_build_report(report: BuildReport) -> str:
+    """Human-readable report for the build command."""
+    ipa = (
+        f"{report.output} ({format_size(report.output_size)}, "
+        f"{report.entry_count} entries)"
+    )
+    return "\n".join(
+        (
+            "Peakarium build",
+            f"  apk         {report.apk}",
+            f"  package     {report.package}",
+            f"  app         {report.app}",
+            f"  libraries   {report.library_count} converted container(s)",
+            f"  assets      {report.asset_count} file(s)",
+            f"  ipa         {ipa}",
+            "  next        drag the IPA into Sideloadly, sign it, and install it on the iPhone 11",
+        )
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="peakarium",
         description=(
-            "Peakarium build-time tools: inspect an APK and stage signing-gate IPAs."
+            "Peakarium build-time tools: inspect an APK, build an unsigned IPA "
+            "and stage signing-gate IPAs."
         ),
     )
     parser.add_argument("--version", action="version", version=f"peakarium {__version__}")
@@ -111,6 +138,41 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("apk", type=Path, help="Path to the APK file.")
     inspect_parser.add_argument(
         "--json", action="store_true", help="Print the report as JSON."
+    )
+    build_parser_command = subparsers.add_parser(
+        "build",
+        help="Convert an APK and stage an unsigned IPA with its arm64 libraries.",
+    )
+    build_parser_command.add_argument("apk", type=Path, help="Path to the APK file.")
+    build_parser_command.add_argument(
+        "--app",
+        type=Path,
+        default=_REPO_ROOT / "xtool" / "Peakarium.app",
+        help="xtool-built app bundle (default: %(default)s).",
+    )
+    build_parser_command.add_argument(
+        "--converter",
+        type=Path,
+        default=_REPO_ROOT / "tools" / "converter" / "build" / "peakarium-converter",
+        help="converter binary (default: %(default)s).",
+    )
+    build_parser_command.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="unsigned IPA to write (default: xtool/Peakarium-<package>.ipa).",
+    )
+    build_parser_command.add_argument(
+        "--graphics",
+        choices=GRAPHICS_BACKENDS,
+        default="angle-metal",
+        help="graphics backend written to peakarium.json (default: %(default)s).",
+    )
+    build_parser_command.add_argument(
+        "--entry-library",
+        metavar="NAME",
+        default=None,
+        help="arm64-v8a library to record as the entry library.",
     )
     signing_gate_parser = subparsers.add_parser(
         "signing-gate",
@@ -155,6 +217,21 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         else:
             print(format_report(report))
+        return 0
+    if args.command == "build":
+        try:
+            report = build_apk(
+                apk=args.apk,
+                app=args.app,
+                converter=args.converter,
+                output=args.output,
+                graphics=args.graphics,
+                entry_library=args.entry_library,
+            )
+        except (BuildError, OSError) as error:
+            print(f"peakarium: {error}", file=sys.stderr)
+            return 2
+        print(format_build_report(report))
         return 0
     if args.command == "signing-gate":
         try:
