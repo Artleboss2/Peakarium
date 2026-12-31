@@ -6,9 +6,11 @@ Mach-O dylib container that `dyld` can map on iOS. It runs on the build machine
 
 Status: milestone 1, step 1. Converter v0 rewrites thread-pointer accesses,
 syscalls and baseline A64 `x18` uses, refuses the uses it cannot rewrite and
-SVE/SME instructions, and writes the container. The loader that consumes the
-container does not exist yet, so the output cannot run on the iPhone at this
-step.
+SVE/SME instructions, and writes the container. The portable loader v0 core
+(`engine/loader`) parses the container metadata and links guest images on the
+build machine; the iOS integration that maps containers with dyld and runs
+them on the iPhone does not exist yet, so the output cannot run on the iPhone
+at this step.
 
 ## Pipeline at a glance
 
@@ -167,8 +169,14 @@ island segment and RW metadata, then `__LINKEDIT`. Exact offsets and fields:
   false refusal. Until data separation exists, only scan functions that do not
   contain embedded literal pools or data.
 - Applying guest relocations; the loader owns them and touches data only.
-- The loader, the per-thread block setup (TSD slot 6), and the syscall helper
-  that fills the syscall slot at run time.
-- Integration with the Python `peakarium` CLI (`peakarium build`).
+- The iOS integration that maps each container with dyld, stores the
+  per-thread block pointer in TSD slot 6, and installs the syscall helper
+  that fills the syscall slot at run time. The portable loader core
+  (`engine/loader`) parses the metadata and owns the block layout; the
+  syscall layer core (`engine/syscall`) answers Linux syscalls.
+- APS2 packed relocations are detected and refused by loader v0 (planned
+  next).
+- Running converted code on an iPhone 11 (`peakarium build` exists on the
+  build machine; the runtime is not wired into the shell yet).
 
 Container layout: [`docs/container-format.md`](../../docs/container-format.md).
