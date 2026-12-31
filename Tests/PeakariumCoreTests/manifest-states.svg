@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="630" viewBox="0 0 1100 630" role="img" aria-labelledby="title desc">
+  <title id="title">PeakariumCore manifest tests</title>
+  <desc id="desc">Decision tree for LaunchState.decode(manifestData) mapping each branch to its XCTest case: no manifest, corrupt JSON, unsupported schema, empty libraries, missing arm64-v8a, or ready app.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
+    </marker>
+  </defs>
+  <rect width="1100" height="630" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="54" font-size="30" font-weight="700" letter-spacing="-0.3">PeakariumCore · manifest tests</text>
+    <text x="48" y="83" font-size="14" fill="#555555">LaunchState.decode(manifestData:) — each branch maps to an XCTest case.</text>
+
+    <!-- Legend -->
+    <rect x="772" y="42" width="13" height="13" fill="#F4F4F2" stroke="#8F8F8F" stroke-width="1.5"/>
+    <text x="793" y="53" font-size="12" fill="#333333">No app</text>
+    <rect x="856" y="42" width="13" height="13" fill="#0B0B0B"/>
+    <text x="877" y="53" font-size="12" fill="#333333">Ready</text>
+    <rect x="936" y="42" width="13" height="13" fill="#FFF4EC" stroke="#E8590C" stroke-width="1.5"/>
+    <text x="957" y="53" font-size="12" fill="#333333">Incompatible</text>
+
+    <line x1="48" y1="104" x2="1052" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Start -->
+    <rect x="48" y="124" width="140" height="58" rx="9" fill="#0B0B0B"/>
+    <text x="64" y="148" font-size="12" font-weight="700" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">manifestData</text>
+    <text x="64" y="165" font-size="10" fill="#D8D8D8">incoming bundle data</text>
+    <line x1="188" y1="153" x2="240" y2="153" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <!-- Row 1 -->
+    <rect x="248" y="124" width="336" height="58" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="266" y="157" font-size="11.8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">manifestData == nil</text>
+    <rect x="668" y="124" width="384" height="58" rx="9" fill="#F4F4F2" stroke="#8F8F8F" stroke-width="1.5"/>
+    <text x="686" y="148" font-size="12" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">.noApplication</text>
+    <text x="686" y="165" font-size="10" fill="#555555" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testMissingManifestMeansNoApplication</text>
+    <line x1="584" y1="153" x2="662" y2="153" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="623" y="145" font-size="9.5" fill="#666666" text-anchor="middle">yes</text>
+
+    <!-- Row 2 -->
+    <line x1="416" y1="182" x2="416" y2="196" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="424" y="194" font-size="9.5" fill="#666666">no</text>
+    <rect x="248" y="198" width="336" height="58" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="266" y="231" font-size="11.8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">JSON decodes into EmbeddedApp</text>
+    <rect x="668" y="198" width="384" height="58" rx="9" fill="#FFF4EC" stroke="#E8590C" stroke-width="1.5"/>
+    <text x="686" y="222" font-size="12" font-weight="700">.incompatible · unreadable manifest</text>
+    <text x="686" y="239" font-size="10" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testCorruptManifestIsIncompatible</text>
+    <line x1="584" y1="227" x2="662" y2="227" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="623" y="219" font-size="9.5" fill="#666666" text-anchor="middle">no</text>
+
+    <!-- Row 3 -->
+    <line x1="416" y1="256" x2="416" y2="270" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="424" y="268" font-size="9.5" fill="#666666">yes</text>
+    <rect x="248" y="272" width="336" height="58" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="266" y="305" font-size="11.8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">schemaVersion == 1</text>
+    <rect x="668" y="272" width="384" height="58" rx="9" fill="#FFF4EC" stroke="#E8590C" stroke-width="1.5"/>
+    <text x="686" y="296" font-size="12" font-weight="700">.incompatible · unsupported schema (N)</text>
+    <text x="686" y="313" font-size="10" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testUnknownSchemaIsIncompatible</text>
+    <line x1="584" y1="301" x2="662" y2="301" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="623" y="293" font-size="9.5" fill="#666666" text-anchor="middle">no</text>
+
+    <!-- Row 4 -->
+    <line x1="416" y1="330" x2="416" y2="344" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="424" y="342" font-size="9.5" fill="#666666">yes</text>
+    <rect x="248" y="346" width="336" height="58" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="266" y="379" font-size="11.8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">!libraries.isEmpty</text>
+    <rect x="668" y="346" width="384" height="58" rx="9" fill="#FFF4EC" stroke="#E8590C" stroke-width="1.5"/>
+    <text x="686" y="370" font-size="12" font-weight="700">.incompatible · no native library named</text>
+    <text x="686" y="387" font-size="10" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testManifestWithoutLibrariesIsIncompatible</text>
+    <line x1="584" y1="375" x2="662" y2="375" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="623" y="367" font-size="9.5" fill="#666666" text-anchor="middle">no</text>
+
+    <!-- Row 5 -->
+    <line x1="416" y1="404" x2="416" y2="418" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="424" y="416" font-size="9.5" fill="#666666">yes</text>
+    <rect x="248" y="420" width="336" height="58" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="266" y="453" font-size="11.8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">supportedABIs contains arm64-v8a</text>
+    <rect x="668" y="420" width="384" height="58" rx="9" fill="#FFF4EC" stroke="#E8590C" stroke-width="1.5"/>
+    <text x="686" y="444" font-size="12" font-weight="700">.incompatible · no arm64-v8a code</text>
+    <text x="686" y="461" font-size="10" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testManifestWithoutArm64IsIncompatible</text>
+    <line x1="584" y1="449" x2="662" y2="449" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="623" y="441" font-size="9.5" fill="#666666" text-anchor="middle">no</text>
+
+    <!-- Row 6 ready -->
+    <line x1="416" y1="478" x2="416" y2="492" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="424" y="490" font-size="9.5" fill="#666666">yes</text>
+    <rect x="248" y="494" width="336" height="58" rx="9" fill="#0B0B0B"/>
+    <text x="266" y="518" font-size="12" font-weight="700" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">.ready(EmbeddedApp)</text>
+    <text x="266" y="535" font-size="10" fill="#D8D8D8" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">testValidManifestIsReady</text>
+
+    <text x="48" y="596" font-size="11.5" fill="#555555">Run on macOS: swift test · 6 XCTest cases in Tests/PeakariumCoreTests/LaunchManifestTests.swift</text>
+  </g>
+</svg>
