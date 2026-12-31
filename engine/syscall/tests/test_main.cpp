@@ -1373,6 +1373,269 @@ void test_signals() {
     CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, 0, 8}), 0);
 }
 
+void test_poll_select() {
+    Fixture f;
+    auto ppoll = [&](std::uint64_t fds_address, std::uint64_t nfds,
+                     std::uint64_t timeout_address, std::uint64_t sigmask_address,
+                     std::uint64_t sigsetsize) {
+        return f.invoke(abi::kSysPpoll,
+                        {fds_address, nfds, timeout_address, sigmask_address, sigsetsize});
+    };
+    auto pselect6 = [&](std::uint64_t nfds, std::uint64_t read_address,
+                        std::uint64_t write_address, std::uint64_t except_address,
+                        std::uint64_t timeout_address, std::uint64_t sig_address) {
+        return f.invoke(abi::kSysPselect6,
+                        {nfds, read_address, write_address, except_address,
+                         timeout_address, sig_address});
+    };
+    auto set_bit = [](std::array<unsigned char, 128>& bits, int fd) {
+        bits[static_cast<std::size_t>(fd / 8)] |=
+            static_cast<unsigned char>(1U << (fd % 8));
+    };
+    auto has_bit = [](const std::array<unsigned char, 128>& bits, int fd) {
+        return (bits[static_cast<std::size_t>(fd / 8)] &
+                static_cast<unsigned char>(1U << (fd % 8))) != 0;
+    };
+    const abi::LinuxTimespec zero_timeout{0, 0};
+    abi::LinuxTimespec short_timeout{0, 20000000};  // 20 ms
+
+    // Invalid, negative and mixed pollfd entries.
+    abi::LinuxPollfd invalid_entries[2] = {
+        {9999, abi::kPollIn, 0x7777},
+        {-1, abi::kPollIn, 0x7777},
+    };
+    CHECK_EQ(ppoll(ptr_of(invalid_entries), 2, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(invalid_entries[0].revents, abi::kPollNval);
+    CHECK_EQ(invalid_entries[1].revents, 0);
+    CHECK_EQ(ppoll(0, 1, ptr_of(&zero_timeout), 0, 0), -abi::kEfault);
+    CHECK_EQ(ppoll(0, abi::kMaxPollFds + 1, ptr_of(&zero_timeout), 0, 0), -abi::kEinval);
+    abi::LinuxTimespec negative_timeout{-1, 0};
+    CHECK_EQ(ppoll(0, 0, ptr_of(&negative_timeout), 0, 0), -abi::kEinval);
+    abi::LinuxTimespec bad_nsec_timeout{0, 1000000000};
+    CHECK_EQ(ppoll(0, 0, ptr_of(&bad_nsec_timeout), 0, 0), -abi::kEinval);
+    std::uint64_t blocked_mask = 0xffffffffffffffffULL;
+    CHECK_EQ(ppoll(0, 0, ptr_of(&zero_timeout), ptr_of(&blocked_mask), 4),
+             -abi::kEinval);
+    CHECK_EQ(ppoll(0, 0, ptr_of(&zero_timeout), ptr_of(&blocked_mask), 8), 0);
+
+    // Regular files, directories, memfd and /dev/null behave like Linux poll:
+    // the requested ready bits are returned immediately.
+    const int regular = static_cast<int>(open_at(
+        f, abi::kAtFdcwd, "/data/data/com.example.probe/poll.txt",
+        abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0600));
+    CHECK(regular >= 0);
+    abi::LinuxPollfd file_entry{regular, abi::kPollIn, 0};
+    CHECK_EQ(ppoll(ptr_of(&file_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(file_entry.revents, abi::kPollIn);
+    file_entry.events = abi::kPollOut;
+    file_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&file_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(file_entry.revents, abi::kPollOut);
+    std::array<unsigned char, 128> regular_read{};
+    std::array<unsigned char, 128> regular_write{};
+    set_bit(regular_read, regular);
+    set_bit(regular_write, regular);
+    CHECK_EQ(pselect6(regular + 1, ptr_of(regular_read.data()),
+                      ptr_of(regular_write.data()), 0, ptr_of(&zero_timeout), 0),
+             2);
+    CHECK(has_bit(regular_read, regular));
+    CHECK(has_bit(regular_write, regular));
+    const int directory = static_cast<int>(open_at(
+        f, abi::kAtFdcwd, "/data/data/com.example.probe", abi::kORdonly | abi::kODirectory));
+    CHECK(directory >= 0);
+    abi::LinuxPollfd directory_entry{directory, abi::kPollIn, 0};
+    CHECK_EQ(ppoll(ptr_of(&directory_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(directory_entry.revents, abi::kPollIn);
+    directory_entry.events = abi::kPollPri;
+    directory_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&directory_entry), 1, ptr_of(&zero_timeout), 0, 0), 0);
+    CHECK_EQ(directory_entry.revents, 0);
+    directory_entry.events = static_cast<std::int16_t>(abi::kPollRdb | abi::kPollWrb);
+    directory_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&directory_entry), 1, ptr_of(&zero_timeout), 0, 0), 0);
+    CHECK_EQ(directory_entry.revents, 0);
+    directory_entry.events = static_cast<std::int16_t>(abi::kPollIn | abi::kPollPri);
+    directory_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&directory_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(directory_entry.revents, abi::kPollIn);
+    std::array<unsigned char, 128> directory_except{};
+    set_bit(directory_except, directory);
+    CHECK_EQ(pselect6(directory + 1, 0, 0, ptr_of(directory_except.data()),
+                      ptr_of(&zero_timeout), 0),
+             0);
+    CHECK(!has_bit(directory_except, directory));
+    directory_entry.events = 0;
+    directory_entry.revents = 0x1234;
+    const auto directory_start = std::chrono::steady_clock::now();
+    CHECK_EQ(ppoll(ptr_of(&directory_entry), 1, ptr_of(&short_timeout), 0, 0), 0);
+    CHECK(std::chrono::steady_clock::now() - directory_start >=
+          std::chrono::milliseconds(5));
+    CHECK_EQ(directory_entry.revents, 0);
+    const int memfd = static_cast<int>(
+        f.invoke(abi::kSysMemfdCreate, {ptr_of("poll"), 0}));
+    CHECK(memfd >= 0);
+    abi::LinuxPollfd memfd_entry{memfd, static_cast<std::int16_t>(abi::kPollIn | abi::kPollOut), 0};
+    CHECK_EQ(ppoll(ptr_of(&memfd_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(memfd_entry.revents, abi::kPollIn | abi::kPollOut);
+    memfd_entry.events = static_cast<std::int16_t>(abi::kPollPri | abi::kPollRdb | abi::kPollWrb);
+    memfd_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&memfd_entry), 1, ptr_of(&zero_timeout), 0, 0), 0);
+    CHECK_EQ(memfd_entry.revents, 0);
+    memfd_entry.events = static_cast<std::int16_t>(abi::kPollRdnorm | abi::kPollWrnorm);
+    memfd_entry.revents = 0;
+    CHECK_EQ(ppoll(ptr_of(&memfd_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(memfd_entry.revents, abi::kPollRdnorm | abi::kPollWrnorm);
+    const int devnull = static_cast<int>(
+        open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdwr));
+    CHECK(devnull >= 0);
+    abi::LinuxPollfd null_entry{devnull, abi::kPollOut, 0};
+    CHECK_EQ(ppoll(ptr_of(&null_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(null_entry.revents, abi::kPollOut);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(regular)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(directory)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(memfd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(devnull)}), 0);
+
+    // Timeout waits and returns zero when nothing is ready.
+    const auto empty_start = std::chrono::steady_clock::now();
+    CHECK_EQ(ppoll(0, 0, ptr_of(&short_timeout), 0, 0), 0);
+    CHECK(std::chrono::steady_clock::now() - empty_start >= std::chrono::milliseconds(5));
+
+    // Socket readiness, wakeup wait, hangup and multiple entries.
+    int pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair)}),
+             0);
+    abi::LinuxPollfd socket_entries[3] = {
+        {pair[1], abi::kPollIn, 0},
+        {9999, abi::kPollIn, 0},
+        {-1, abi::kPollIn, 0},
+    };
+    CHECK_EQ(ppoll(ptr_of(socket_entries), 3, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(socket_entries[0].revents, 0);
+    CHECK_EQ(socket_entries[1].revents, abi::kPollNval);
+    CHECK_EQ(socket_entries[2].revents, 0);
+
+    int writer_pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(writer_pair)}),
+             0);
+    std::thread writer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const std::uint64_t args[6] = {static_cast<std::uint64_t>(writer_pair[0]),
+                                       ptr_of("w"), 1, 0, 0, 0};
+        f.layer->handle(abi::kSysWrite, args);
+    });
+    abi::LinuxTimespec long_timeout{2, 0};
+    abi::LinuxPollfd wake_entry{writer_pair[1], abi::kPollIn, 0};
+    const auto wait_start = std::chrono::steady_clock::now();
+    CHECK_EQ(ppoll(ptr_of(&wake_entry), 1, ptr_of(&long_timeout), 0, 0), 1);
+    const auto wait_elapsed = std::chrono::steady_clock::now() - wait_start;
+    CHECK(wait_elapsed >= std::chrono::milliseconds(5));
+    CHECK(wait_elapsed < std::chrono::seconds(2));
+    CHECK_EQ(wake_entry.revents, abi::kPollIn);
+    writer.join();
+    char wake_byte = 0;
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(writer_pair[1]), ptr_of(&wake_byte), 1}),
+             1);
+    CHECK_EQ(wake_byte, 'w');
+
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of("p"), 1}),
+             1);
+    abi::LinuxPollfd read_entry{pair[1], abi::kPollIn, 0};
+    CHECK_EQ(ppoll(ptr_of(&read_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(read_entry.revents, abi::kPollIn);
+    abi::LinuxPollfd write_entry{pair[0], abi::kPollOut, 0};
+    CHECK_EQ(ppoll(ptr_of(&write_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK_EQ(write_entry.revents, abi::kPollOut);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(&wake_byte), 1}),
+             1);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+    abi::LinuxPollfd hangup_entry{pair[0], static_cast<std::int16_t>(abi::kPollIn | abi::kPollRdhup), 0};
+    CHECK_EQ(ppoll(ptr_of(&hangup_entry), 1, ptr_of(&zero_timeout), 0, 0), 1);
+    CHECK((hangup_entry.revents & abi::kPollHup) != 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(writer_pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(writer_pair[1])}), 0);
+
+    // pselect6: read and write sets, count, timeout, errors and signal stub.
+    int select_pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(select_pair)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(select_pair[0]), ptr_of("s"), 1}),
+             1);
+    const int select_nfds = select_pair[1] + 1;
+    std::array<unsigned char, 128> read_set{};
+    std::array<unsigned char, 128> write_set{};
+    std::array<unsigned char, 128> except_set{};
+    set_bit(read_set, select_pair[1]);
+    set_bit(write_set, select_pair[0]);
+    CHECK_EQ(pselect6(select_nfds, ptr_of(read_set.data()), ptr_of(write_set.data()),
+                      ptr_of(except_set.data()), ptr_of(&zero_timeout), 0),
+             2);
+    CHECK(has_bit(read_set, select_pair[1]));
+    CHECK(!has_bit(read_set, select_pair[0]));
+    CHECK(has_bit(write_set, select_pair[0]));
+    CHECK(!has_bit(write_set, select_pair[1]));
+    CHECK(!has_bit(except_set, select_pair[0]));
+    CHECK(!has_bit(except_set, select_pair[1]));
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(select_pair[1]), ptr_of(&wake_byte), 1}),
+             1);
+    CHECK_EQ(wake_byte, 's');
+
+    std::fill(read_set.begin(), read_set.end(), 0);
+    set_bit(read_set, select_pair[1]);
+    abi::LinuxTimespec select_timeout{0, 15000000};
+    const auto select_start = std::chrono::steady_clock::now();
+    CHECK_EQ(pselect6(select_nfds, ptr_of(read_set.data()), 0, 0,
+                      ptr_of(&select_timeout), 0),
+             0);
+    CHECK(std::chrono::steady_clock::now() - select_start >= std::chrono::milliseconds(5));
+    CHECK(!has_bit(read_set, select_pair[1]));
+
+    const auto select_empty_start = std::chrono::steady_clock::now();
+    CHECK_EQ(pselect6(0, 0, 0, 0, ptr_of(&select_timeout), 0), 0);
+    CHECK(std::chrono::steady_clock::now() - select_empty_start >= std::chrono::milliseconds(5));
+    CHECK_EQ(pselect6(-1, 0, 0, 0, ptr_of(&zero_timeout), 0), -abi::kEinval);
+    CHECK_EQ(pselect6(abi::kMaxSelectFds + 1, 0, 0, 0, ptr_of(&zero_timeout), 0),
+             -abi::kEinval);
+    CHECK_EQ(pselect6(select_nfds, ptr_of(read_set.data()), 0, 0,
+                      ptr_of(&negative_timeout), 0),
+             -abi::kEinval);
+    std::array<unsigned char, 128> bad_fd_set{};
+    set_bit(bad_fd_set, 999);
+    CHECK_EQ(pselect6(1000, ptr_of(bad_fd_set.data()), 0, 0, ptr_of(&zero_timeout), 0),
+             -abi::kEbadf);
+    std::fill(read_set.begin(), read_set.end(), 0);
+    set_bit(read_set, select_pair[1]);
+    CHECK_EQ(pselect6(select_pair[1], ptr_of(read_set.data()), 0, 0,
+                      ptr_of(&zero_timeout), 0),
+             0);
+    std::array<std::uint64_t, 2> bad_sigarg{ptr_of(&blocked_mask), 4};
+    CHECK_EQ(pselect6(0, 0, 0, 0, ptr_of(&zero_timeout), ptr_of(bad_sigarg.data())),
+             -abi::kEinval);
+    std::array<std::uint64_t, 2> good_sigarg{ptr_of(&blocked_mask), 8};
+    CHECK_EQ(pselect6(0, 0, 0, 0, ptr_of(&zero_timeout), ptr_of(good_sigarg.data())), 0);
+    std::array<std::uint64_t, 2> null_sigarg{0, 0};
+    CHECK_EQ(pselect6(0, 0, 0, 0, ptr_of(&zero_timeout), ptr_of(null_sigarg.data())), 0);
+
+    // EOF marks the read set ready.
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(select_pair[0])}), 0);
+    std::fill(read_set.begin(), read_set.end(), 0);
+    set_bit(read_set, select_pair[1]);
+    CHECK_EQ(pselect6(select_nfds, ptr_of(read_set.data()), 0, 0,
+                      ptr_of(&zero_timeout), 0),
+             1);
+    CHECK(has_bit(read_set, select_pair[1]));
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(select_pair[1])}), 0);
+}
+
 void test_unsupported() {
     Fixture f;
     CHECK_EQ(f.invoke(abi::kSysSendmsg, {}), -abi::kEnosys);
@@ -1998,6 +2261,7 @@ int main() {
     test_futex();
     test_signals();
     test_sockets();
+    test_poll_select();
     test_unsupported();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s) out of %d check(s)\n", g_failures, g_checks);
