@@ -67,12 +67,14 @@ bool write_file(const std::string& path, const std::vector<uint8_t>& bytes) {
 }
 
 void print_report(const Options& options, const peakarium::Analysis& analysis,
-                  const std::string& output_path, size_t output_bytes, bool converted) {
+                  const std::string& output_path, size_t output_bytes, bool converted,
+                  const std::string& build_error) {
     if (options.json) {
         std::cout << "{\n";
         std::cout << "  \"input\": \"" << json_escape(options.input) << "\",\n";
         std::cout << "  \"input_bytes\": " << analysis.elf.bytes.size() << ",\n";
-        std::cout << "  \"convertible\": " << (analysis.ok() ? "true" : "false") << ",\n";
+        std::cout << "  \"convertible\": "
+                  << ((analysis.ok() && build_error.empty()) ? "true" : "false") << ",\n";
         std::cout << "  \"needed\": [";
         for (size_t i = 0; i < analysis.elf.needed.size(); ++i) {
             if (i != 0) std::cout << ", ";
@@ -119,7 +121,13 @@ void print_report(const Options& options, const peakarium::Analysis& analysis,
             if (i != 0) std::cout << ", ";
             std::cout << "\"" << json_escape(analysis.elf.reasons[i]) << "\"";
         }
-        std::cout << "]\n}\n";
+        std::cout << "],\n";
+        std::cout << "  \"error\": ";
+        if (build_error.empty()) {
+            std::cout << "null\n}\n";
+        } else {
+            std::cout << "\"" << json_escape(build_error) << "\"\n}\n";
+        }
         return;
     }
 
@@ -161,6 +169,9 @@ void print_report(const Options& options, const peakarium::Analysis& analysis,
         for (const std::string& reason : analysis.elf.reasons) {
             std::cout << "  - " << reason << "\n";
         }
+    }
+    if (!build_error.empty()) {
+        std::cout << "error       " << build_error << "\n";
     }
     if (analysis.x18_refusals != 0) {
         std::cout << "limits      x18 uses in branch, multi-register or unsupported "
@@ -210,17 +221,24 @@ int main(int argc, char** argv) {
 
     peakarium::Analysis analysis = peakarium::analyze_elf(std::move(bytes));
     if (options.mode == "check") {
-        print_report(options, analysis, "", 0, false);
-        return analysis.ok() ? 0 : 2;
+        std::string error;
+        if (analysis.ok()) {
+            const std::vector<uint8_t> container = peakarium::build_container(analysis, error);
+            if (container.empty() && error.empty()) error = "conversion failed";
+        }
+        print_report(options, analysis, "", 0, false, error);
+        return (analysis.ok() && error.empty()) ? 0 : 2;
     }
 
     if (!analysis.ok()) {
-        print_report(options, analysis, "", 0, false);
+        print_report(options, analysis, "", 0, false, "");
         return 2;
     }
     std::string error;
     std::vector<uint8_t> container = peakarium::build_container(analysis, error);
     if (container.empty()) {
+        if (error.empty()) error = "conversion failed";
+        print_report(options, analysis, "", 0, false, error);
         std::cerr << "peakarium-converter: conversion failed: " << error << "\n";
         return 2;
     }
@@ -228,6 +246,6 @@ int main(int argc, char** argv) {
         std::cerr << "peakarium-converter: cannot write '" << options.output << "'\n";
         return 2;
     }
-    print_report(options, analysis, options.output, container.size(), true);
+    print_report(options, analysis, options.output, container.size(), true, "");
     return 0;
 }
