@@ -48,7 +48,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 | --- | --- |
 | [`Sources/Peakarium`](Sources/Peakarium) | SwiftUI app shell and home screen |
 | [`Sources/PeakariumCore`](Sources/PeakariumCore) | manifest model and launch-state rules |
-| [`tools/peakarium`](tools/peakarium) | Python build-time CLI (`inspect`) |
+| [`tools/peakarium`](tools/peakarium) | Python build-time CLI (`inspect`, `signing-gate`) |
 | [`tools/converter`](tools/converter) | C++20 converter v0: ELF → Mach-O container |
 | [`Tests/PeakariumCoreTests`](Tests/PeakariumCoreTests) | XCTest suite and its launch-state graph |
 | [`docs`](docs) | product, architecture, roadmap and container format |
@@ -66,10 +66,12 @@ make -C tools/converter test                                            # conver
 
 Milestone 0 is done: repository structure, specifications, the app shell, and
 the first build-time tool (`peakarium inspect`). Milestone 1 (Probe) has
-started with the build-time converter v0: it rewrites arm64 Android libraries
-into Mach-O containers and refuses unsupported input with reasons. It is
-tested here, but not loaded on the iPhone yet. The runtime engine and the probe
-app do not exist yet, so the IPA built from this tree is still the shell
+started with the build-time converter v0 and the signing gate harness:
+`peakarium signing-gate` stages a test IPA with a converted container in
+`Frameworks/`, and the shell reports whether dyld loaded it. The converter is
+tested here; the signing gate still has to be built with xtool, signed with
+Sideloadly and run on the iPhone 11. The runtime engine and the full probe
+app do not exist yet, so the base IPA built from this tree is still the shell
 showing the Peakarium home screen.
 
 ## Documentation
