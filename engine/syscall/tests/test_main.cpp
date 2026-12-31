@@ -1,0 +1,986 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Unit tests for the Peakarium Linux-personality syscall layer v0.
+
+#include "internal.hpp"
+#include "linux_abi.hpp"
+#include "syscall_layer.hpp"
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <thread>
+#include <time.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+using namespace peakarium::syscall;
+namespace abi = peakarium::syscall::linux_abi;
+
+int g_failures = 0;
+int g_checks = 0;
+
+#define CHECK(expr)                                                              \
+    do {                                                                         \
+        ++g_checks;                                                              \
+        if (!(expr)) {                                                           \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); \
+            ++g_failures;                                                        \
+        }                                                                        \
+    } while (0)
+
+void expect_eq(std::int64_t actual, std::int64_t expected, const char* what, int line) {
+    ++g_checks;
+    if (actual != expected) {
+        std::fprintf(stderr, "FAIL %s:%d: %s (got %lld, want %lld)\n", __FILE__, line, what,
+                     static_cast<long long>(actual), static_cast<long long>(expected));
+        ++g_failures;
+    }
+}
+
+#define CHECK_EQ(actual, expected) \
+    expect_eq(static_cast<std::int64_t>(actual), static_cast<std::int64_t>(expected), \
+              #actual " == " #expected, __LINE__)
+
+std::uint64_t ptr_of(const void* pointer) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer));
+}
+
+void write_host_file(const std::filesystem::path& path, const std::string& content) {
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    stream.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
+std::string read_host_file(const std::filesystem::path& path) {
+    std::ifstream stream(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(stream),
+                       std::istreambuf_iterator<char>());
+}
+
+int hit_counter = 0;
+
+struct TemporaryRoot {
+    std::filesystem::path root;
+    std::filesystem::path data;
+    std::filesystem::path system;
+    std::filesystem::path outside;
+    std::string package = "com.example.probe";
+
+    TemporaryRoot() {
+        root = std::filesystem::temp_directory_path() /
+               ("peakarium-syscall-" + std::to_string(::getpid()) + "-" +
+                std::to_string(hit_counter++));
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        data = root / "data";
+        system = root / "system";
+        outside = root / "outside";
+        std::filesystem::create_directories(data, ec);
+        std::filesystem::create_directories(system / "lib", ec);
+        std::filesystem::create_directories(outside, ec);
+    }
+
+    ~TemporaryRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+};
+
+struct Fixture {
+    TemporaryRoot temp;
+    std::unique_ptr<SyscallLayer> layer;
+
+    Fixture() {
+        SyscallConfig config;
+        config.package_name = temp.package;
+        config.app_data_dir = temp.data.string();
+        config.guest_system_dir = temp.system.string();
+        layer = std::make_unique<SyscallLayer>(config);
+    }
+
+    std::int64_t invoke(std::uint64_t number, std::initializer_list<std::uint64_t> values) {
+        std::uint64_t args[6] = {0, 0, 0, 0, 0, 0};
+        std::size_t i = 0;
+        for (std::uint64_t value : values) {
+            if (i < 6) args[i++] = value;
+        }
+        return layer->handle(number, args);
+    }
+};
+
+std::int64_t open_at(Fixture& fixture, int dirfd, const char* path, std::uint64_t flags,
+                     std::uint64_t mode = 0) {
+    return fixture.invoke(abi::kSysOpenat, {static_cast<std::uint64_t>(static_cast<std::int64_t>(dirfd)),
+                                             ptr_of(path), flags, mode});
+}
+
+std::string read_all(Fixture& fixture, const char* guest_path, std::int64_t& open_result) {
+    const std::int64_t fd = open_at(fixture, abi::kAtFdcwd, guest_path, abi::kORdonly);
+    open_result = fd;
+    if (fd < 0) return {};
+    std::string out;
+    char buffer[256];
+    for (;;) {
+        const std::int64_t got =
+            fixture.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer),
+                                           sizeof(buffer)});
+        if (got <= 0) {
+            if (got < 0) open_result = got;
+            break;
+        }
+        out.append(buffer, static_cast<std::size_t>(got));
+    }
+    fixture.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)});
+    return out;
+}
+
+void test_configuration() {
+    TemporaryRoot temp;
+    SyscallConfig config{temp.package, temp.data.string(), temp.system.string()};
+    SyscallLayer layer(config);
+    std::uint64_t args[6] = {0};
+    CHECK_EQ(layer.handle(abi::kSysGetpid, args), ::getpid());
+    CHECK_EQ(layer.unsupported_total(), 0);
+
+    bool threw = false;
+    try {
+        SyscallConfig bad{"bad/package", temp.data.string(), temp.system.string()};
+        SyscallLayer invalid(bad);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        SyscallConfig bad{temp.package, (temp.root / "missing").string(), temp.system.string()};
+        SyscallLayer invalid(bad);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+void test_memory_wx() {
+    Fixture f;
+    const std::uint64_t rw = abi::kProtRead | abi::kProtWrite;
+    const std::uint64_t anon = abi::kMapPrivate | abi::kMapAnonymous;
+    const std::uint64_t nofd = ~std::uint64_t(0);
+
+    const std::int64_t base = f.invoke(abi::kSysMmap, {0, 2 * 4096, rw, anon, nofd, 0});
+    CHECK(base > 0);
+    CHECK_EQ(base % 4096, 0);
+    auto* memory = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(base));
+    CHECK_EQ(memory[0], 0);
+    CHECK_EQ(memory[8191], 0);
+    memory[0] = 0xAB;
+    memory[8191] = 0xCD;
+    CHECK_EQ(memory[0], 0xAB);
+    CHECK_EQ(memory[8191], 0xCD);
+
+    // mprotect to read-only then back to read-write works.
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(base), 4096, abi::kProtRead}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysMprotect,
+                      {static_cast<std::uint64_t>(base), 4096, abi::kProtRead | abi::kProtWrite}),
+             0);
+
+    // Never executable memory.
+    const std::int64_t denied =
+        f.invoke(abi::kSysMmap, {0, 4096, abi::kProtWrite | abi::kProtExec, anon, nofd, 0});
+    CHECK_EQ(denied, -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, abi::kProtExec, anon, nofd, 0}), -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysMprotect,
+                      {static_cast<std::uint64_t>(base), 4096, abi::kProtRead | abi::kProtExec}),
+             -abi::kEperm);
+    // The failed mprotect left the page read-write.
+    memory[10] = 0x55;
+    CHECK_EQ(memory[10], 0x55);
+
+    // Validation errors and unsupported forms.
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 0, rw, anon, nofd, 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate, nofd, 0}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, anon | abi::kMapFixed, nofd, 0}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, anon, nofd, 1}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(base), 4096, rw}),
+             0);  // valid no-op before partial unmap checks
+
+    // Partial munmap splits the mapping; the unmapped page is no longer valid.
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base) + 4096, 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMprotect,
+                      {static_cast<std::uint64_t>(base) + 4096, 4096, abi::kProtRead}),
+             -abi::kEnomem);
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {0x700000000000ULL, 4096, abi::kProtRead}),
+             -abi::kEnomem);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {0x700000000000ULL, 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base), 4096}),
+             0);  // already unmapped: Linux returns 0
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base) + 1, 4096}),
+             -abi::kEinval);
+}
+
+void test_brk() {
+    Fixture f;
+    const std::int64_t base = f.invoke(abi::kSysBrk, {0});
+    CHECK(base > 0);
+    CHECK_EQ(base % 4096, 0);
+    CHECK_EQ(f.invoke(abi::kSysBrk, {static_cast<std::uint64_t>(base)}), base);
+    CHECK_EQ(f.invoke(abi::kSysBrk, {static_cast<std::uint64_t>(base) + 8192}),
+             base + 8192);
+    CHECK_EQ(f.invoke(abi::kSysBrk, {0}), base + 8192);
+    auto* memory = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(base));
+    memory[0] = 0x7F;
+    CHECK_EQ(memory[0], 0x7F);
+    // A request outside the reserved brk region fails by returning the current break.
+    CHECK_EQ(f.invoke(abi::kSysBrk,
+                      {static_cast<std::uint64_t>(base) + 64ULL * 1024ULL * 1024ULL + 4096}),
+             base + 8192);
+    CHECK_EQ(f.invoke(abi::kSysBrk, {static_cast<std::uint64_t>(base) + 4096}), base + 4096);
+    CHECK_EQ(f.invoke(abi::kSysBrk, {0}), base + 4096);
+}
+
+void test_virtual_paths() {
+    Fixture f;
+    write_host_file(f.temp.data / "in.txt", "hello world");
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+    write_host_file(f.temp.outside / "secret.txt", "secret");
+    std::error_code ec;
+    std::filesystem::create_symlink(f.temp.outside / "secret.txt", f.temp.data / "escape-link",
+                                    ec);
+    CHECK(!ec);
+    ec.clear();
+    std::filesystem::create_symlink(f.temp.outside / "secret.txt", f.temp.system / "escape", ec);
+    CHECK(!ec);
+
+    const char* guest_in = "/data/data/com.example.probe/in.txt";
+    std::int64_t open_result = 0;
+    CHECK(read_all(f, guest_in, open_result) == "hello world");
+    CHECK(open_result >= 3);
+
+    // Re-open for descriptor-level checks.
+    const std::int64_t fd = open_at(f, abi::kAtFdcwd, guest_in, abi::kORdonly);
+    CHECK(fd >= 3);
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFstat, {static_cast<std::uint64_t>(fd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfreg);
+    CHECK_EQ(stat_value.st_size, 11);
+    char buffer[16] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 5}), 5);
+    CHECK(std::memcmp(buffer, "hello", 5) == 0);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(fd), 6, 0}), 6);
+    std::memset(buffer, 0, sizeof(buffer));
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 10}), 5);
+    CHECK(std::strcmp(buffer, "world") == 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 10}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 1}),
+             -abi::kEbadf);
+
+    // Directory-relative open.
+    const std::int64_t dirfd = open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe",
+                                       abi::kORdonly | abi::kODirectory);
+    CHECK(dirfd >= 3);
+    const std::int64_t nested = open_at(f, static_cast<int>(dirfd), "in.txt", abi::kORdonly);
+    CHECK(nested >= 3);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(nested), ptr_of(buffer), 5}), 5);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(nested)});
+    CHECK_EQ(open_at(f, static_cast<int>(dirfd), "../com.example.probe/in.txt", abi::kORdonly),
+             -abi::kEacces);
+    CHECK_EQ(open_at(f, static_cast<int>(dirfd), "../../other/in.txt", abi::kORdonly),
+             -abi::kEacces);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dirfd)});
+    CHECK_EQ(open_at(f, 9999, "in.txt", abi::kORdonly), -abi::kEbadf);
+    const std::int64_t regular =
+        open_at(f, abi::kAtFdcwd, guest_in, abi::kORdonly);
+    CHECK_EQ(open_at(f, static_cast<int>(regular), "child", abi::kORdonly), -abi::kEnotdir);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(regular)});
+
+    // /system is mounted read-only.
+    std::int64_t result = 0;
+    const char* system_lib = "/system/lib/libfoo.so";
+    CHECK(read_all(f, system_lib, result) == "system-lib");
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, system_lib, abi::kORdwr), -abi::kErofs);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/system/new.so",
+                     abi::kORdonly | abi::kOCreat, 0644),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysMkdirat, {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                                         ptr_of("/system/newdir"), 0755}),
+             -abi::kErofs);
+    const char* old_system = "/system/lib/libfoo.so";
+    const char* new_system = "/system/lib/renamed.so";
+    CHECK_EQ(f.invoke(abi::kSysRenameat, {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                                          ptr_of(old_system),
+                                          static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                                          ptr_of(new_system)}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat, {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                                          ptr_of(system_lib), 0}),
+             -abi::kErofs);
+
+    // Symlinks are never followed in guest mounts.
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe/escape-link",
+                     abi::kORdonly),
+             -abi::kEloop);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/system/escape", abi::kORdonly), -abi::kEloop);
+    abi::LinuxStat link_stat{};
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe/escape-link"), ptr_of(&link_stat),
+                       abi::kAtSymlinkNofollow}),
+             0);
+    CHECK_EQ(link_stat.st_mode & abi::kSIfmt, abi::kSIfLnk);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe/escape-link"), ptr_of(&link_stat), 0}),
+             -abi::kEloop);
+
+    // Paths cannot leave the allowed mounts.
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/etc/passwd", abi::kORdonly), -abi::kEnoent);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/data/data/other.pkg/in.txt", abi::kORdonly),
+             -abi::kEnoent);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd,
+                     "/data/data/com.example.probe/../../../../etc/passwd", abi::kORdonly),
+             -abi::kEacces);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/system/../data/data/com.example.probe/in.txt",
+                     abi::kORdonly),
+             -abi::kEacces);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/data/data/pkg/../com.example.probe/in.txt",
+                     abi::kORdonly),
+             -abi::kEacces);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/proc/self/maps", abi::kORdonly), -abi::kEnoent);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "in.txt", abi::kORdonly), -abi::kEnoent);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, nullptr, abi::kORdonly), -abi::kEfault);
+
+    // Trailing slash on a regular file.
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe/in.txt/", abi::kORdonly),
+             -abi::kEnotdir);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, guest_in, abi::kOPath), -abi::kEinval);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, guest_in, 3), -abi::kEinval);
+
+    // cwd.
+    char cwd[8] = {0};
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {ptr_of(cwd), sizeof(cwd)}), 2);
+    CHECK(std::strcmp(cwd, "/") == 0);
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {ptr_of(cwd), 1}), -abi::kErange);
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {0, sizeof(cwd)}), -abi::kEfault);
+
+    // Device nodes.
+    const std::int64_t nullfd = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdwr);
+    CHECK(nullfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {static_cast<std::uint64_t>(nullfd), ptr_of("x"), 1}), 1);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {static_cast<std::uint64_t>(nullfd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfchr);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(nullfd)});
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/dev/null/", abi::kORdonly), -abi::kEnotdir);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, "/dev/unknown", abi::kORdonly), -abi::kEnoent);
+}
+
+void test_create_stat_dirs() {
+    Fixture f;
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+    const char* file_path = "/data/data/com.example.probe/new.txt";
+    const std::int64_t fd =
+        open_at(f, abi::kAtFdcwd, file_path,
+                abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0644);
+    CHECK(fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {static_cast<std::uint64_t>(fd), ptr_of("hello"), 5}), 5);
+    CHECK_EQ(f.invoke(abi::kSysPwrite64,
+                      {static_cast<std::uint64_t>(fd), ptr_of("!"), 1, 6}),
+             1);
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFstat, {static_cast<std::uint64_t>(fd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_size, 7);
+    char hole[2] = {0x7F, 0x7F};
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(fd), ptr_of(hole), 2, 5}),
+             2);
+    CHECK_EQ(static_cast<unsigned char>(hole[0]), 0);
+    CHECK_EQ(hole[1], '!');
+    CHECK_EQ(f.invoke(abi::kSysLseek,
+                      {static_cast<std::uint64_t>(fd),
+                       static_cast<std::uint64_t>(static_cast<std::int64_t>(-100)), 1}),
+             -abi::kEinval);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)});
+    CHECK(read_host_file(f.temp.data / "new.txt") == std::string("hello\0!", 7));
+
+    // O_EXCL on an existing file and O_APPEND.
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, file_path, abi::kORdwr | abi::kOCreat | abi::kOExcl,
+                     0644),
+             -abi::kEexist);
+    const std::int64_t append_fd =
+        open_at(f, abi::kAtFdcwd, file_path, abi::kOWronly | abi::kOAppend);
+    CHECK(append_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {static_cast<std::uint64_t>(append_fd), ptr_of(" world"), 6}),
+             6);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(append_fd)});
+    CHECK(read_host_file(f.temp.data / "new.txt") == std::string("hello\0! world", 13));
+
+    // Directory creation and listing.
+    const char* sub_path = "/data/data/com.example.probe/sub";
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(sub_path), 0755}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(sub_path), 0755}),
+             -abi::kEexist);
+    // Directory snapshots are taken when the directory is opened, so create
+    // the child before opening the directory descriptor.
+    write_host_file(f.temp.data / "sub" / "child.txt", "kid");
+    const std::int64_t subfd = open_at(f, abi::kAtFdcwd, sub_path,
+                                       abi::kORdonly | abi::kODirectory);
+    CHECK(subfd >= 3);
+
+    std::vector<unsigned char> dir_buffer(4096);
+    const std::int64_t listed = f.invoke(abi::kSysGetdents64,
+                                         {static_cast<std::uint64_t>(subfd),
+                                          ptr_of(dir_buffer.data()), dir_buffer.size()});
+    CHECK(listed > 0);
+    std::vector<std::string> names;
+    bool saw_regular_child = false;
+    std::size_t offset = 0;
+    while (offset + 19 <= static_cast<std::size_t>(listed)) {
+        std::uint16_t record_length = 0;
+        std::uint8_t type = 0;
+        std::memcpy(&record_length, dir_buffer.data() + offset + 16, 2);
+        type = dir_buffer[offset + 18];
+        const std::string name(reinterpret_cast<const char*>(dir_buffer.data() + offset + 19));
+        names.push_back(name);
+        if (name == "child.txt" && type == abi::kDtReg) saw_regular_child = true;
+        if (record_length == 0) break;
+        offset += record_length;
+    }
+    CHECK(saw_regular_child);
+    bool saw_dot = false;
+    bool saw_dotdot = false;
+    for (const auto& name : names) {
+        if (name == ".") saw_dot = true;
+        if (name == "..") saw_dotdot = true;
+    }
+    CHECK(saw_dot);
+    CHECK(saw_dotdot);
+    CHECK_EQ(f.invoke(abi::kSysGetdents64,
+                      {static_cast<std::uint64_t>(subfd), ptr_of(dir_buffer.data()),
+                       dir_buffer.size()}),
+             0);
+    // A single byte is too small for the next record when the directory is
+    // rewound by reopening; fresh directory has entries and small buffer -> EINVAL.
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(subfd)});
+    const std::int64_t subfd2 = open_at(f, abi::kAtFdcwd, sub_path,
+                                        abi::kORdonly | abi::kODirectory);
+    CHECK_EQ(f.invoke(abi::kSysGetdents64,
+                      {static_cast<std::uint64_t>(subfd2), ptr_of(dir_buffer.data()), 4}),
+             -abi::kEinval);
+    char one = 0;
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(subfd2), ptr_of(&one), 1}),
+             -abi::kEisdir);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(subfd2)});
+
+    // Stat variants.
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(file_path), ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfreg);
+    CHECK_EQ(stat_value.st_size, 13);
+    const std::int64_t check_fd = open_at(f, abi::kAtFdcwd, file_path, abi::kORdonly);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(check_fd), ptr_of(""), ptr_of(&stat_value),
+                       abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(stat_value.st_size, 13);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(check_fd), ptr_of(""), ptr_of(&stat_value), 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(check_fd), ptr_of("x"), ptr_of(&stat_value),
+                       abi::kAtEmptyPath}),
+             -abi::kEnotdir);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(check_fd)});
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe/missing"), ptr_of(&stat_value), 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(file_path), 0, 0}),
+             -abi::kEfault);
+
+    // O_DIRECTORY and directory write errors.
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, file_path, abi::kORdonly | abi::kODirectory),
+             -abi::kEnotdir);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, sub_path, abi::kOWronly), -abi::kEisdir);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, sub_path, abi::kORdonly | abi::kOCreat | abi::kOExcl),
+             -abi::kEexist);
+    const std::int64_t regular_fd = open_at(f, abi::kAtFdcwd, file_path, abi::kORdonly);
+    CHECK_EQ(f.invoke(abi::kSysGetdents64,
+                      {static_cast<std::uint64_t>(regular_fd), ptr_of(dir_buffer.data()),
+                       dir_buffer.size()}),
+             -abi::kEnotdir);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(regular_fd)});
+
+    // Rename, renameat2 NOREPLACE, unlink.
+    const char* renamed_path = "/data/data/com.example.probe/renamed.txt";
+    CHECK_EQ(f.invoke(abi::kSysRenameat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(file_path),
+                       static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(renamed_path)}),
+             0);
+    CHECK(std::filesystem::exists(f.temp.data / "renamed.txt"));
+    CHECK(!std::filesystem::exists(f.temp.data / "new.txt"));
+    const std::int64_t dirfd = open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe",
+                                       abi::kORdonly | abi::kODirectory);
+    CHECK_EQ(f.invoke(abi::kSysRenameat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(renamed_path), static_cast<std::uint64_t>(dirfd),
+                       ptr_of("sub/child.txt"), abi::kRenameNoreplace}),
+             -abi::kEexist);
+    CHECK_EQ(f.invoke(abi::kSysRenameat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(renamed_path), static_cast<std::uint64_t>(dirfd),
+                       ptr_of("sub/moved.txt"), abi::kRenameNoreplace}),
+             0);
+    CHECK(!std::filesystem::exists(f.temp.data / "renamed.txt"));
+    CHECK(std::filesystem::exists(f.temp.data / "sub" / "moved.txt"));
+    CHECK_EQ(f.invoke(abi::kSysRenameat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(file_path), static_cast<std::uint64_t>(dirfd),
+                       ptr_of("sub/x.txt"), 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysRenameat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe/sub/moved.txt"),
+                       static_cast<std::uint64_t>(dirfd), ptr_of("sub/x.txt"),
+                       abi::kRenameExchange}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("sub/moved.txt"), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("sub/child.txt"),
+                       abi::kAtRemovedir}),
+             -abi::kEnotdir);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("sub/child.txt"), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("sub"), abi::kAtRemovedir}),
+             0);
+
+    // Non-empty directory cannot be removed.
+    CHECK_EQ(f.invoke(abi::kSysMkdirat, {static_cast<std::uint64_t>(dirfd), ptr_of("keep"), 0755}),
+             0);
+    const std::int64_t keep_file =
+        open_at(f, static_cast<int>(dirfd), "keep/file", abi::kOCreat | abi::kORdwr, 0644);
+    CHECK(keep_file >= 3);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(keep_file)});
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("keep"), abi::kAtRemovedir}),
+             -abi::kEnotempty);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("keep/file"), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(dirfd), ptr_of("keep"), abi::kAtRemovedir}),
+             0);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dirfd)});
+
+    // Mount roots cannot be removed or replaced.
+    CHECK_EQ(f.invoke(abi::kSysUnlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe"), 0}),
+             -abi::kEbusy);
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/data/data/com.example.probe"), 0755}),
+             -abi::kEexist);
+
+    // faccessat.
+    CHECK_EQ(f.invoke(abi::kSysFaccessat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(sub_path), abi::kFok, 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysFaccessat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/system/lib/libfoo.so"), abi::kRok, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFaccessat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/system/lib/libfoo.so"), abi::kWok, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFaccessat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/system/lib/libfoo.so"), abi::kFok, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFaccessat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/system/lib/libfoo.so"), 8, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFaccessat2,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/system/lib/libfoo.so"), abi::kFok, 0x10000}),
+             -abi::kEinval);
+}
+
+void test_memfd_dup_fcntl_iovec() {
+    Fixture f;
+    const std::int64_t fd = f.invoke(abi::kSysMemfdCreate, {ptr_of("test"), 1});
+    CHECK(fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(fd), abi::kFGetfd, 0}),
+             abi::kFdCloexec);
+    CHECK_EQ(f.invoke(abi::kSysMemfdCreate, {ptr_of("bad"), 2}), -abi::kEinval);
+
+    CHECK_EQ(f.invoke(abi::kSysWrite, {static_cast<std::uint64_t>(fd), ptr_of("abcdef"), 6}), 6);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(fd), 0, 0}), 0);
+    char buffer[32] = {0};
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(fd), ptr_of(buffer), 3, 2}),
+             3);
+    CHECK(std::memcmp(buffer, "cde", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 2}), 2);
+    CHECK(std::memcmp(buffer, "ab", 2) == 0);
+
+    // dup shares the open file description (offset and flags).
+    const std::int64_t dupfd = f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(fd)});
+    CHECK(dupfd >= 3 && dupfd != fd);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(dupfd), abi::kFGetfd, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(dupfd), ptr_of(buffer), 2}), 2);
+    CHECK(std::memcmp(buffer, "cd", 2) == 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(dupfd), ptr_of(buffer), 2}), 2);
+    CHECK(std::memcmp(buffer, "ef", 2) == 0);
+
+    // writev appends "ghij", readv reads the whole content back.
+    char a[] = "gh";
+    char b[] = "ij";
+    abi::LinuxIovec write_vectors[2] = {{ptr_of(a), 2}, {ptr_of(b), 2}};
+    CHECK_EQ(f.invoke(abi::kSysWritev, {static_cast<std::uint64_t>(dupfd),
+                                        ptr_of(write_vectors), 2}),
+             4);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(dupfd), 0, 0}), 0);
+    char part1[3] = {0};
+    char part2[16] = {0};
+    abi::LinuxIovec read_vectors[2] = {{ptr_of(part1), 3}, {ptr_of(part2), sizeof(part2)}};
+    CHECK_EQ(f.invoke(abi::kSysReadv, {static_cast<std::uint64_t>(dupfd),
+                                       ptr_of(read_vectors), 2}),
+             10);
+    CHECK(std::memcmp(part1, "abc", 3) == 0);
+    CHECK(std::string(part2, 7) == "defghij");
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFstat, {static_cast<std::uint64_t>(dupfd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfreg);
+    CHECK_EQ(stat_value.st_size, 10);
+
+    // dup3 and F_DUPFD_CLOEXEC.
+    CHECK_EQ(f.invoke(abi::kSysDup3, {static_cast<std::uint64_t>(dupfd), 50, abi::kOCloexec}),
+             50);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {50, abi::kFGetfd, 0}), abi::kFdCloexec);
+    CHECK_EQ(f.invoke(abi::kSysDup3, {50, 50, 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysDup3, {50, 51, 2}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysDup3, {9999, 52, 0}), -abi::kEbadf);
+    const std::int64_t high = f.invoke(abi::kSysFcntl, {50, abi::kFDupfdCloexec, 0});
+    CHECK(high >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(high), abi::kFGetfd, 0}),
+             abi::kFdCloexec);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {50, abi::kFGetfl, 0}) & abi::kOAccmode, abi::kORdwr);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {50, abi::kFSetfl, abi::kONonblock}), 0);
+    CHECK(f.invoke(abi::kSysFcntl, {50, abi::kFGetfl, 0}) & abi::kONonblock);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {50, 999, 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {9999, abi::kFGetfd, 0}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(dupfd), 0, 2}), 10);
+    f.invoke(abi::kSysClose, {50});
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(high)});
+    CHECK_EQ(f.invoke(abi::kSysRead, {static_cast<std::uint64_t>(fd), ptr_of(buffer), 1}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(dupfd), 0, 0}), 0);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dupfd)});
+}
+
+void test_time_random_process() {
+    Fixture f;
+    const std::int64_t pid = f.invoke(abi::kSysGetpid, {});
+    CHECK(pid > 0);
+    CHECK_EQ(f.invoke(abi::kSysGetpid, {}), ::getpid());
+    CHECK(f.invoke(abi::kSysGetppid, {}) > 0);
+    CHECK_EQ(f.invoke(abi::kSysGettid, {}), pid);
+    CHECK_EQ(f.invoke(abi::kSysSchedYield, {}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSetTidAddress, {0x1234}), pid);
+    CHECK_EQ(f.invoke(abi::kSysSetRobustList, {0x2000, 24}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSetRobustList, {0x2000, 8}), -abi::kEinval);
+
+    std::uint64_t mask = 0;
+    CHECK_EQ(f.invoke(abi::kSysSchedGetaffinity, {0, 8, ptr_of(&mask)}), 8);
+    CHECK_EQ(mask, 1);
+    CHECK_EQ(f.invoke(abi::kSysSchedGetaffinity, {0, 4, ptr_of(&mask)}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSchedGetaffinity, {999999, 8, ptr_of(&mask)}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysSchedGetaffinity, {0, 8, 0}), -abi::kEfault);
+
+    abi::LinuxTimespec ts1{};
+    abi::LinuxTimespec ts2{};
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockRealtime, ptr_of(&ts1)}), 0);
+    CHECK(ts1.tv_sec > 1000000000);
+    CHECK(ts1.tv_nsec >= 0 && ts1.tv_nsec < 1000000000);
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockMonotonic, ptr_of(&ts1)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockMonotonic, ptr_of(&ts2)}), 0);
+    CHECK(ts2.tv_sec > ts1.tv_sec ||
+          (ts2.tv_sec == ts1.tv_sec && ts2.tv_nsec >= ts1.tv_nsec));
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockBoottime, ptr_of(&ts1)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockMonotonicRaw, ptr_of(&ts1)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {99, ptr_of(&ts1)}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysClockGettime, {abi::kClockMonotonic, 0}), -abi::kEfault);
+
+    abi::LinuxTimespec res{};
+    CHECK_EQ(f.invoke(abi::kSysClockGetres, {abi::kClockMonotonic, ptr_of(&res)}), 0);
+    CHECK(res.tv_sec == 0 && res.tv_nsec > 0);
+    CHECK_EQ(f.invoke(abi::kSysClockGetres, {77, ptr_of(&res)}), -abi::kEinval);
+
+    abi::LinuxTimespec sleep_for{0, 1000000};  // 1 ms
+    CHECK_EQ(f.invoke(abi::kSysNanosleep, {ptr_of(&sleep_for), 0}), 0);
+    abi::LinuxTimespec bad_sleep{-1, 0};
+    CHECK_EQ(f.invoke(abi::kSysNanosleep, {ptr_of(&bad_sleep), 0}), -abi::kEinval);
+    abi::LinuxTimespec bad_nsec{0, 2000000000};
+    CHECK_EQ(f.invoke(abi::kSysNanosleep, {ptr_of(&bad_nsec), 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysClockNanosleep,
+                      {abi::kClockMonotonic, 0, ptr_of(&sleep_for), 0}),
+             0);
+    abi::LinuxTimespec past{0, 0};
+    CHECK_EQ(f.invoke(abi::kSysClockNanosleep,
+                      {abi::kClockMonotonic, abi::kTimerAbstime, ptr_of(&past), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysClockNanosleep,
+                      {abi::kClockMonotonic, 0x10, ptr_of(&sleep_for), 0}),
+             -abi::kEinval);
+
+    abi::LinuxTimeval tv{};
+    abi::LinuxTimezone tz{1, 1};
+    CHECK_EQ(f.invoke(abi::kSysGettimeofday, {ptr_of(&tv), ptr_of(&tz)}), 0);
+    CHECK(tv.tv_sec > 1000000000);
+    CHECK(tv.tv_usec >= 0 && tv.tv_usec < 1000000);
+    CHECK(tz.tz_minuteswest == 0 && tz.tz_dsttime == 0);
+
+    unsigned char random_bytes[32] = {0};
+    CHECK_EQ(f.invoke(abi::kSysGetrandom, {ptr_of(random_bytes), sizeof(random_bytes), 0}),
+             32);
+    CHECK_EQ(f.invoke(abi::kSysGetrandom, {ptr_of(random_bytes), 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysGetrandom, {ptr_of(random_bytes), 4, 8}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysGetrandom, {0, 4, 0}), -abi::kEfault);
+
+    abi::LinuxUtsname uts{};
+    CHECK_EQ(f.invoke(abi::kSysUname, {ptr_of(&uts)}), 0);
+    CHECK(std::strcmp(uts.sysname, "Linux") == 0);
+    CHECK(std::strcmp(uts.nodename, "peakarium") == 0);
+    CHECK(std::strcmp(uts.machine, "aarch64") == 0);
+    CHECK(std::strstr(uts.release, "peakarium") != nullptr);
+    CHECK_EQ(f.invoke(abi::kSysUname, {0}), -abi::kEfault);
+
+    char name[16] = "probe-name";
+    char read_name[16] = {0};
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetName, ptr_of(name)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetName, ptr_of(read_name)}), 0);
+    CHECK(std::strcmp(read_name, "probe-name") == 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {999, 0}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetName, 0}), -abi::kEfault);
+}
+
+void test_futex() {
+    Fixture f;
+    std::uint32_t word = 0;
+    const std::uint64_t address = ptr_of(&word);
+    const std::uint64_t wait_op = abi::kFutexWait | abi::kFutexPrivateFlag;
+    const std::uint64_t wake_op = abi::kFutexWake | abi::kFutexPrivateFlag;
+
+    auto futex = [&](std::uint64_t uaddr, std::uint64_t op, std::uint64_t val,
+                     std::uint64_t timeout, std::uint64_t val3) {
+        return f.invoke(abi::kSysFutex, {uaddr, op, val, timeout, 0, val3});
+    };
+
+    CHECK_EQ(futex(address, wait_op, 1, 0, 0xffffffff), -abi::kEagain);
+    abi::LinuxTimespec zero{0, 0};
+    CHECK_EQ(futex(address, wait_op, 0, ptr_of(&zero), 0xffffffff), -abi::kEtimeout);
+    CHECK_EQ(futex(address + 1, wait_op, 0, 0, 0), -abi::kEinval);
+    CHECK_EQ(futex(0, wait_op, 0, 0, 0), -abi::kEinval);
+    CHECK_EQ(futex(address, abi::kFutexWaitBitset | abi::kFutexPrivateFlag, 0, 0, 0),
+             -abi::kEinval);
+    CHECK_EQ(futex(address, abi::kFutexWakeBitset | abi::kFutexPrivateFlag, 0, 0, 0),
+             -abi::kEinval);
+    CHECK_EQ(futex(address, wake_op, 1, 0, 0), 0);
+    CHECK_EQ(futex(address, wake_op, 0, 0, 0), 0);
+    CHECK_EQ(futex(address, 3 | abi::kFutexPrivateFlag, 0, 0, 0), -abi::kEnosys);
+    CHECK_EQ(f.layer->futex_waiter_count(), 0);
+
+    abi::LinuxTimespec relative{0, 10000000};  // 10 ms
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_EQ(futex(address, wait_op, 0, ptr_of(&relative), 0), -abi::kEtimeout);
+    CHECK(std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(5));
+
+    // Real cross-thread wait and wake.
+    std::uint32_t shared_word = 5;
+    abi::LinuxTimespec safety{2, 0};
+    std::int64_t wait_result = -999;
+    std::thread waiter([&] {
+        const std::uint64_t args[6] = {ptr_of(&shared_word), wait_op, 5, ptr_of(&safety), 0,
+                                       0xffffffff};
+        wait_result = f.layer->handle(abi::kSysFutex, args);
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (f.layer->futex_waiter_count() == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(f.layer->futex_waiter_count(), 1);
+    CHECK_EQ(futex(ptr_of(&shared_word), wake_op, 1, 0, 0), 1);
+    waiter.join();
+    CHECK_EQ(wait_result, 0);
+    CHECK_EQ(f.layer->futex_waiter_count(), 0);
+
+    // WAIT_BITSET: a non-matching WAKE_BITSET leaves the waiter asleep.
+    std::uint32_t bitset_word = 9;
+    std::int64_t bitset_result = -999;
+    struct timespec host_now {};
+    ::clock_gettime(CLOCK_MONOTONIC, &host_now);
+    abi::LinuxTimespec absolute_timeout{static_cast<std::int64_t>(host_now.tv_sec) + 3,
+                                        static_cast<std::int64_t>(host_now.tv_nsec)};
+    std::thread bitset_waiter([&] {
+        const std::uint64_t args[6] = {ptr_of(&bitset_word),
+                                       abi::kFutexWaitBitset | abi::kFutexPrivateFlag, 9,
+                                       ptr_of(&absolute_timeout), 0, 0x4};
+        bitset_result = f.layer->handle(abi::kSysFutex, args);
+    });
+    const auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (f.layer->futex_waiter_count() == 0 &&
+           std::chrono::steady_clock::now() < deadline2) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_EQ(f.layer->futex_waiter_count(), 1);
+    CHECK_EQ(futex(ptr_of(&bitset_word), abi::kFutexWakeBitset | abi::kFutexPrivateFlag, 1, 0,
+                   0x1),
+             0);
+    CHECK_EQ(f.layer->futex_waiter_count(), 1);
+    CHECK_EQ(futex(ptr_of(&bitset_word), abi::kFutexWakeBitset | abi::kFutexPrivateFlag, 1, 0,
+                   0x4),
+             1);
+    bitset_waiter.join();
+    CHECK_EQ(bitset_result, 0);
+    CHECK_EQ(f.layer->futex_waiter_count(), 0);
+}
+
+void test_signals() {
+    Fixture f;
+    abi::LinuxSigaction action{};
+    action.sa_handler = 0x1234;
+    action.sa_flags = abi::kSaRestart | abi::kSaSiginfo;
+    action.sa_restorer = 0x5678;
+    action.sa_mask = 0x10;
+    abi::LinuxSigaction old_action{};
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction,
+                      {10, ptr_of(&action), ptr_of(&old_action), 8}),
+             0);
+    CHECK_EQ(old_action.sa_handler, 0);
+    abi::LinuxSigaction queried{};
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {10, 0, ptr_of(&queried), 8}), 0);
+    CHECK_EQ(queried.sa_handler, 0x1234);
+    CHECK_EQ(queried.sa_flags, action.sa_flags);
+    CHECK_EQ(queried.sa_restorer, 0x5678);
+    CHECK_EQ(queried.sa_mask, 0x10);
+
+    abi::LinuxSigaction replacement{};
+    replacement.sa_handler = 0x9999;
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction,
+                      {10, ptr_of(&replacement), ptr_of(&old_action), 8}),
+             0);
+    CHECK_EQ(old_action.sa_handler, 0x1234);
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {10, ptr_of(&action), ptr_of(&queried), 4}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {0, ptr_of(&action), 0, 8}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {65, ptr_of(&action), 0, 8}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {abi::kSigkill, ptr_of(&action), 0, 8}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {abi::kSigstop, ptr_of(&action), 0, 8}),
+             -abi::kEinval);
+    // Querying the ignored action of SIGKILL is allowed.
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction, {abi::kSigkill, 0, ptr_of(&queried), 8}), 0);
+
+    std::uint64_t old_mask = 0xFFFF;
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, 0, ptr_of(&old_mask), 8}),
+             0);
+    CHECK_EQ(old_mask, 0);
+    const std::uint64_t incoming =
+        (1ULL << 2) | (1ULL << (abi::kSigkill - 1)) | (1ULL << (abi::kSigstop - 1));
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, ptr_of(&incoming), 0, 8}),
+             0);
+    std::uint64_t current_mask = 0;
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, 0, ptr_of(&current_mask), 8}),
+             0);
+    CHECK_EQ(current_mask, 1ULL << 2);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigSetmask, ptr_of(&incoming), ptr_of(&old_mask), 8}),
+             0);
+    CHECK_EQ(old_mask, 1ULL << 2);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, ptr_of(&current_mask), 8}), 0);
+    CHECK_EQ(current_mask, 1ULL << 2);
+    const std::uint64_t none = 0;
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigSetmask, ptr_of(&none), 0, 8}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigUnblock, ptr_of(&incoming), 0, 8}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {99, ptr_of(&incoming), 0, 8}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, 0, 4}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, 0, 8}), 0);
+}
+
+void test_unsupported() {
+    Fixture f;
+    CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);  // socket
+    CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(78, {}), -abi::kEnosys);   // readlinkat
+    CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
+    CHECK_EQ(f.layer->unsupported_total(), 4);
+    const auto counts = f.layer->unsupported_syscalls();
+    CHECK_EQ(counts.at(198), 2);
+    CHECK_EQ(counts.at(78), 1);
+    CHECK_EQ(counts.at(139), 1);
+    std::uint64_t args[6] = {0};
+    CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
+    CHECK_EQ(f.layer->unsupported_total(), 4);
+    CHECK_EQ(f.invoke(96, {0}), ::getpid());  // no new unsupported entry
+}
+
+}  // namespace
+
+int main() {
+    test_configuration();
+    test_memory_wx();
+    test_brk();
+    test_virtual_paths();
+    test_create_stat_dirs();
+    test_memfd_dup_fcntl_iovec();
+    test_time_random_process();
+    test_futex();
+    test_signals();
+    test_unsupported();
+    if (g_failures != 0) {
+        std::fprintf(stderr, "%d failure(s) out of %d check(s)\n", g_failures, g_checks);
+        return 1;
+    }
+    std::printf("all %d syscall tests passed\n", g_checks);
+    return 0;
+}
