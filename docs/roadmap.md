@@ -32,9 +32,9 @@ Status: started. Converter v0 exists in `tools/converter` (C++20, `make`,
 tests). It reads an AArch64 `ET_DYN` shared object, finds function ranges in
 `.eh_frame` and the symbol tables, rewrites every `mrs`/`msr TPIDR_EL0`, moves
 between `TPIDR_EL0` and `x18`, `svc #0` and baseline A64 `x18` general-register
-use (small, big and conditional branch islands) into per-site islands in a
-separate RX segment, refuses text relocations, malformed metadata, unsupported
-`svc` immediates, missing function ranges, `x18` uses in branch,
+use (small, big, conditional and PC-relative islands) into per-site islands
+in a separate RX segment, refuses text relocations, malformed metadata,
+unsupported `svc` immediates, missing function ranges, `x18` uses in branch,
 multi-register and unsupported thread-pointer instructions, and SVE/SME
 instructions (not supported on the A13) with all reasons at once, and writes
 the Mach-O dylib container v0 (`docs/container-format.md`). It is tested on
