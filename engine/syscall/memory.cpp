@@ -155,6 +155,7 @@ std::int64_t Impl::handle_memory(std::uint64_t number, const std::uint64_t* args
             }
             if (!file) return -linux_abi::kEbadf;
             if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEnodev;
+            if (file->kind == OpenFile::Kind::Socket) return -linux_abi::kEperm;
             if (file->kind == OpenFile::Kind::HostFile) {
                 if (file->host_fd < 0) return -linux_abi::kEbadf;
                 const int host_flags = shared ? MAP_SHARED : MAP_PRIVATE;
