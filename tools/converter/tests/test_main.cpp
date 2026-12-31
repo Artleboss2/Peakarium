@@ -100,6 +100,21 @@ bool decode_b(uint32_t word, int64_t& delta) {
     return true;
 }
 
+size_t site_island_bytes(const Site& site) {
+    switch (site.kind) {
+        case SiteKind::TpRead: return 20;
+        case SiteKind::TpWrite: return 32;
+        case SiteKind::TpReadX18: return 32;
+        case SiteKind::TpWriteX18: return 32;
+        case SiteKind::Svc: return 24;
+        case SiteKind::NopRead: return 0;
+        case SiteKind::X18Small: return 36;
+        case SiteKind::X18Big: return 88;
+        case SiteKind::X18CondBranch: return 40;
+    }
+    return 0;
+}
+
 bool has_refusal(const Analysis& analysis, const std::string& needle) {
     for (const std::string& reason : analysis.elf.reasons) {
         if (reason.find(needle) != std::string::npos) return true;
@@ -176,53 +191,93 @@ void verify_container(const Analysis& analysis, const std::vector<uint8_t>& cont
             continue;
         }
         const int64_t island_signed = static_cast<int64_t>(site_off) + delta;
+        const uint64_t island_bytes = site_island_bytes(site);
         if (island_signed < 0 ||
-            static_cast<uint64_t>(island_signed) + 24 > container.size()) {
+            static_cast<uint64_t>(island_signed) + island_bytes > container.size()) {
             expect(false, tag + ": island address lies inside the container");
             continue;
         }
         const uint64_t island = static_cast<uint64_t>(island_signed);
         saw_island = true;
         expect(islands != nullptr && island >= islands->vmaddr &&
-                   island + 24 <= islands->vmaddr + islands->vmsize,
+                   island + island_bytes <= islands->vmaddr + islands->vmsize,
                tag + ": site branch targets __PEAKARIUM_TEXT");
         if (islands == nullptr) continue;
 
-        uint64_t back_pc = 0;
+        auto w = [&](size_t index) {
+            return rd32(container, static_cast<size_t>(island + index * 4));
+        };
+        auto check_branch = [&](size_t index, uint64_t target, const std::string& what) {
+            int64_t d = 0;
+            expect(decode_b(w(index), d), tag + ": " + what + " is a branch");
+            const uint64_t pc = island + index * 4;
+            const uint64_t got =
+                static_cast<uint64_t>(static_cast<int64_t>(pc) + d);
+            expect(got == target, tag + ": " + what + " targets the expected address");
+        };
+
         if (site.kind == SiteKind::TpRead) {
-            expect(rd32(container, static_cast<size_t>(island)) ==
-                       a64::mrs_tpidrro_el0(site.reg),
-                   tag + ": TP read island starts with mrs tpidrro_el0");
-            expect(rd32(container, static_cast<size_t>(island + 4)) ==
-                       a64::and_clear_low_three_bits(site.reg),
-                   tag + ": TP read island clears the low three bits");
-            expect(rd32(container, static_cast<size_t>(island + 8)) ==
-                       a64::ldr_x(site.reg, site.reg, a64::kTsdSlot6Offset),
-                   tag + ": TP read island loads TSD slot 6");
-            back_pc = island + 12;
-        } else if (site.kind == SiteKind::TpWrite) {
-            expect(rd32(container, static_cast<size_t>(island)) == a64::kStpX16X17PreIndex,
-                   tag + ": TP write island saves x16/x17");
-            expect(rd32(container, static_cast<size_t>(island + 4)) ==
-                       a64::mov_x(16, site.reg),
-                   tag + ": TP write island moves the value into x16");
-            expect(rd32(container, static_cast<size_t>(island + 8)) ==
-                       a64::mrs_tpidrro_el0(17),
-                   tag + ": TP write island reads tpidrro_el0");
-            expect(rd32(container, static_cast<size_t>(island + 12)) ==
-                       a64::and_clear_low_three_bits(17),
-                   tag + ": TP write island clears the low three bits");
-            expect(rd32(container, static_cast<size_t>(island + 16)) ==
-                       a64::str_x(16, 17, a64::kTsdSlot6Offset),
-                   tag + ": TP write island stores TSD slot 6");
-            expect(rd32(container, static_cast<size_t>(island + 20)) ==
-                       a64::kLdpX16X17PostIndex,
-                   tag + ": TP write island restores x16/x17");
-            back_pc = island + 24;
-        } else if (site.kind == SiteKind::Svc) {
-            expect(rd32(container, static_cast<size_t>(island)) == a64::kStpX16X30PreIndex,
+            const unsigned r = site.reg;
+            expect(w(0) == a64::mrs_tpidrro_el0(r), tag + ": TP read starts with mrs tpidrro_el0");
+            expect(w(1) == a64::and_clear_low_three_bits(r),
+                   tag + ": TP read clears the low three bits");
+            expect(w(2) == a64::ldr_x(r, r, a64::kTsdSlot6Offset),
+                   tag + ": TP read loads the thread block pointer from TSD slot 6");
+            expect(w(3) == a64::ldr_x(r, r, a64::kThreadBlockTpOffset),
+                   tag + ": TP read loads the guest TP from the block");
+            check_branch(4, site_off + 4, "TP read branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::TpWrite) {
+            expect(w(0) == a64::kStpX16X17PreIndex, tag + ": TP write saves x16/x17");
+            expect(w(1) == a64::mov_x(16, site.reg),
+                   tag + ": TP write moves the value into x16");
+            expect(w(2) == a64::mrs_tpidrro_el0(17),
+                   tag + ": TP write reads tpidrro_el0");
+            expect(w(3) == a64::and_clear_low_three_bits(17),
+                   tag + ": TP write clears the low three bits");
+            expect(w(4) == a64::ldr_x(17, 17, a64::kTsdSlot6Offset),
+                   tag + ": TP write loads the thread block pointer from TSD slot 6");
+            expect(w(5) == a64::str_x(16, 17, a64::kThreadBlockTpOffset),
+                   tag + ": TP write stores the guest TP in the block");
+            expect(w(6) == a64::kLdpX16X17PostIndex, tag + ": TP write restores x16/x17");
+            check_branch(7, site_off + 4, "TP write branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::TpReadX18) {
+            expect(w(0) == a64::kStpX16X17PreIndex, tag + ": TP/x18 read saves x16/x17");
+            expect(w(1) == a64::mrs_tpidrro_el0(16), tag + ": TP/x18 read reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(16),
+                   tag + ": TP/x18 read clears the low three bits");
+            expect(w(3) == a64::ldr_x(16, 16, a64::kTsdSlot6Offset),
+                   tag + ": TP/x18 read loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(17, 16, a64::kThreadBlockTpOffset),
+                   tag + ": TP/x18 read loads the guest TP");
+            expect(w(5) == a64::str_x(17, 16, a64::kThreadBlockX18Offset),
+                   tag + ": TP/x18 read stores the guest x18");
+            expect(w(6) == a64::kLdpX16X17PostIndex, tag + ": TP/x18 read restores x16/x17");
+            check_branch(7, site_off + 4, "TP/x18 read branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::TpWriteX18) {
+            expect(w(0) == a64::kStpX16X17PreIndex, tag + ": TP/x18 write saves x16/x17");
+            expect(w(1) == a64::mrs_tpidrro_el0(16), tag + ": TP/x18 write reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(16),
+                   tag + ": TP/x18 write clears the low three bits");
+            expect(w(3) == a64::ldr_x(16, 16, a64::kTsdSlot6Offset),
+                   tag + ": TP/x18 write loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(17, 16, a64::kThreadBlockX18Offset),
+                   tag + ": TP/x18 write loads the guest x18");
+            expect(w(5) == a64::str_x(17, 16, a64::kThreadBlockTpOffset),
+                   tag + ": TP/x18 write stores the guest TP");
+            expect(w(6) == a64::kLdpX16X17PostIndex, tag + ": TP/x18 write restores x16/x17");
+            check_branch(7, site_off + 4, "TP/x18 write branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::Svc) {
+            expect(w(0) == a64::kStpX16X30PreIndex,
                    tag + ": SVC island saves x16 and LR (x30)");
-            const uint32_t adrp = rd32(container, static_cast<size_t>(island + 4));
+            const uint32_t adrp = w(1);
             expect((adrp & 0x9F00001FU) == 0x90000010U, tag + ": SVC island adrp x16");
             const int64_t immlo = static_cast<int64_t>((adrp >> 29) & 3U);
             const int64_t immhi = static_cast<int64_t>((adrp >> 5) & 0x7FFFFU);
@@ -230,26 +285,154 @@ void verify_container(const Analysis& analysis, const std::vector<uint8_t>& cont
             if ((pages & (int64_t(1) << 20)) != 0) pages -= (int64_t(1) << 21);
             const uint64_t page =
                 ((island + 4) & ~uint64_t(0xFFF)) + static_cast<uint64_t>(pages << 12);
-            const uint32_t ldr = rd32(container, static_cast<size_t>(island + 8));
+            const uint32_t ldr = w(2);
             expect((ldr & 0xFFC003FFU) == 0xF9400210U,
                    tag + ": SVC island loads the helper from the slot");
             const uint64_t offset = static_cast<uint64_t>((ldr >> 10) & 0xFFFU) * 8U;
             expect(page + offset == slot, tag + ": SVC island targets the syscall slot");
-            expect(rd32(container, static_cast<size_t>(island + 12)) == a64::kBlrX16,
-                   tag + ": SVC island calls the helper with blr x16");
-            expect(rd32(container, static_cast<size_t>(island + 16)) == a64::kLdpX16X30PostIndex,
+            expect(w(3) == a64::kBlrX16, tag + ": SVC island calls the helper with blr x16");
+            expect(w(4) == a64::kLdpX16X30PostIndex,
                    tag + ": SVC island restores x16 and LR (x30)");
-            back_pc = island + 20;
-        }
-        int64_t back_delta = 0;
-        if (!decode_b(rd32(container, static_cast<size_t>(back_pc)), back_delta)) {
-            expect(false, tag + ": island ends with a branch back");
+            check_branch(5, site_off + 4, "SVC branch back");
             continue;
         }
-        const uint64_t back_target =
-            static_cast<uint64_t>(static_cast<int64_t>(back_pc) + back_delta);
-        expect(back_target == site_off + 4,
-               tag + ": island branches back to the instruction after the site");
+        if (site.kind == SiteKind::X18Small) {
+            const a64::X18Info info = a64::analyze_x18(site.word);
+            a64::X18Scratch scratch;
+            expect(info.uses, tag + ": small x18 site instruction uses x18");
+            expect(a64::choose_x18_scratch(site.word, info, false, scratch),
+                   tag + ": small x18 site has scratch registers");
+            const unsigned b = scratch.block;
+            const unsigned v = scratch.value;
+            expect(w(0) == a64::stp_pre_index(b, v, 31, -16),
+                   tag + ": x18 small saves scratch registers");
+            expect(w(1) == a64::mrs_tpidrro_el0(b), tag + ": x18 small reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(b),
+                   tag + ": x18 small clears the low three bits");
+            expect(w(3) == a64::ldr_x(b, b, a64::kTsdSlot6Offset),
+                   tag + ": x18 small loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(v, b, a64::kThreadBlockX18Offset),
+                   tag + ": x18 small loads the guest x18");
+            uint32_t rewritten = 0;
+            expect(a64::rewrite_x18_instruction(site.word, info, v, site_off,
+                                                island + 5 * 4, rewritten) &&
+                       w(5) == rewritten,
+                   tag + ": x18 small executes the rewritten instruction");
+            if (info.pc_relative == a64::X18PcRelative::None) {
+                const uint32_t changed = (w(5) ^ site.word) & ~info.x18_bits;
+                expect(changed == 0, tag + ": x18 small changes only x18 fields");
+            }
+            expect(!a64::uses_x18(w(5)), tag + ": x18 small rewritten instruction has no x18");
+            expect(w(6) == a64::str_x(v, b, a64::kThreadBlockX18Offset),
+                   tag + ": x18 small stores the guest x18");
+            expect(w(7) == a64::ldp_post_index(b, v, 31, 16),
+                   tag + ": x18 small restores scratch registers");
+            check_branch(8, site_off + 4, "x18 small branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::X18Big) {
+            const a64::X18Info info = a64::analyze_x18(site.word);
+            a64::X18Scratch scratch;
+            expect(info.uses, tag + ": big x18 site instruction uses x18");
+            expect(a64::gpr_field_has_value(site.word, info.field_bits, 31),
+                   tag + ": big x18 site names an SP/XZR field");
+            expect(a64::choose_x18_scratch(site.word, info, true, scratch),
+                   tag + ": big x18 site has scratch registers");
+            const unsigned a = scratch.extra;
+            const unsigned b = scratch.block;
+            const unsigned v = scratch.value;
+            expect(w(0) == a64::stp_pre_index(a, b, 31,
+                                               -static_cast<int64_t>(
+                                                   a64::kX18BigScratchOffset)),
+                   tag + ": x18 big saves scratch registers on the stack");
+            expect(w(1) == a64::mrs_tpidrro_el0(a), tag + ": x18 big reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(a),
+                   tag + ": x18 big clears the low three bits");
+            expect(w(3) == a64::ldr_x(a, a, a64::kTsdSlot6Offset),
+                   tag + ": x18 big loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(b, a, a64::kThreadBlockSaveTopOffset),
+                   tag + ": x18 big loads the block save top");
+            expect(w(5) == a64::sub_imm(b, b, a64::kThreadBlockSaveChunk),
+                   tag + ": x18 big reserves a block save chunk");
+            expect(w(6) == a64::str_x(b, a, a64::kThreadBlockSaveTopOffset),
+                   tag + ": x18 big publishes the block save top");
+            expect(w(7) == a64::str_x(v, b, 16),
+                   tag + ": x18 big spills scratch V into the block save area");
+            expect(w(8) == a64::ldr_x(v, 31, 0),
+                   tag + ": x18 big reads scratch A from the guest stack");
+            expect(w(9) == a64::str_x(v, b, 0),
+                   tag + ": x18 big copies scratch A into the block save area");
+            expect(w(10) == a64::ldr_x(v, 31, 8),
+                   tag + ": x18 big reads scratch B from the guest stack");
+            expect(w(11) == a64::str_x(v, b, 8),
+                   tag + ": x18 big copies scratch B into the block save area");
+            expect(w(12) == a64::add_imm(31, 31, a64::kX18BigScratchOffset),
+                   tag + ": x18 big restores the guest SP");
+            expect(w(13) == a64::ldr_x(v, a, a64::kThreadBlockX18Offset),
+                   tag + ": x18 big loads the guest x18");
+            uint32_t rewritten = 0;
+            expect(a64::rewrite_x18_instruction(site.word, info, v, site_off,
+                                                island + 14 * 4, rewritten) &&
+                       w(14) == rewritten,
+                   tag + ": x18 big executes the rewritten instruction");
+            if (info.pc_relative == a64::X18PcRelative::None) {
+                const uint32_t changed = (w(14) ^ site.word) & ~info.x18_bits;
+                expect(changed == 0, tag + ": x18 big changes only x18 fields");
+            }
+            expect(!a64::uses_x18(w(14)), tag + ": x18 big rewritten instruction has no x18");
+            expect(a64::gpr_field_has_value(w(14), info.field_bits, 31),
+                   tag + ": x18 big keeps the SP/XZR field value");
+            expect(w(15) == a64::str_x(v, a, a64::kThreadBlockX18Offset),
+                   tag + ": x18 big stores the guest x18");
+            expect(w(16) == a64::add_imm(v, b, a64::kThreadBlockSaveChunk),
+                   tag + ": x18 big computes the old block save top");
+            expect(w(17) == a64::str_x(v, a, a64::kThreadBlockSaveTopOffset),
+                   tag + ": x18 big restores the block save top");
+            expect(w(18) == a64::ldr_x(v, b, 16),
+                   tag + ": x18 big restores scratch V from the block save area");
+            expect(w(19) == a64::ldr_x(a, b, 0),
+                   tag + ": x18 big restores scratch A from the block save area");
+            expect(w(20) == a64::ldr_x(b, b, 8),
+                   tag + ": x18 big restores scratch B from the block save area");
+            check_branch(21, site_off + 4, "x18 big branch back");
+            continue;
+        }
+        if (site.kind == SiteKind::X18CondBranch) {
+            const a64::X18Info info = a64::analyze_x18(site.word);
+            a64::X18Scratch scratch;
+            expect(info.uses && info.cond_branch,
+                   tag + ": conditional x18 site is a compare/test branch");
+            uint64_t original_target = 0;
+            expect(a64::cond_branch_target(site.vaddr, site.word, original_target) &&
+                       original_target == site.target,
+                   tag + ": conditional x18 site stores its guest target");
+            expect(a64::choose_x18_scratch(site.word, info, false, scratch),
+                   tag + ": conditional x18 site has scratch registers");
+            const unsigned b = scratch.block;
+            const unsigned v = scratch.value;
+            expect(w(0) == a64::stp_pre_index(b, v, 31, -16),
+                   tag + ": x18 cond saves scratch registers");
+            expect(w(1) == a64::mrs_tpidrro_el0(b), tag + ": x18 cond reads tpidrro_el0");
+            expect(w(2) == a64::and_clear_low_three_bits(b),
+                   tag + ": x18 cond clears the low three bits");
+            expect(w(3) == a64::ldr_x(b, b, a64::kTsdSlot6Offset),
+                   tag + ": x18 cond loads the thread block pointer");
+            expect(w(4) == a64::ldr_x(v, b, a64::kThreadBlockX18Offset),
+                   tag + ": x18 cond loads the guest x18");
+            uint32_t local = 0;
+            expect(a64::rewrite_cond_branch_local(site.word, v, 12, local) &&
+                       w(5) == local,
+                   tag + ": x18 cond tests the placeholder and branches to its local stub");
+            expect(w(6) == a64::ldp_post_index(b, v, 31, 16),
+                   tag + ": x18 cond not-taken path restores scratch registers");
+            check_branch(7, site_off + 4, "x18 cond not-taken branch back");
+            expect(w(8) == a64::ldp_post_index(b, v, 31, 16),
+                   tag + ": x18 cond taken path restores scratch registers");
+            check_branch(9, kContainerHeaderShift + site.target,
+                         "x18 cond taken branch to guest target");
+            continue;
+        }
+        expect(false, tag + ": unknown site kind");
     }
     if (islands != nullptr) {
         expect(saw_island, tag + ": __PEAKARIUM_TEXT holds at least one island");
@@ -556,6 +739,8 @@ void test_x18_decoder() {
         {0xf8a00640, true, "ldrab x0, [x18]"},
         {0x48327c94, true, "casp x18, x19, x20, x21, [x4]"},
         {0x48207c92, true, "casp x0, x1, x18, x19, [x4]"},
+        {0xF83F9030, true, "st64b x16, [x1] (block covers x18)"},
+        {0xF83F9020, false, "st64b x0, [x1] (block excludes x18)"},
         // FP/SIMD register 18 is not x18.
         {0x1e604012, false, "fmov d18, d0"},
         {0x1e604240, false, "fmov d0, d18"},
@@ -621,37 +806,398 @@ void test_x18_decoder() {
     }
 }
 
-void test_x18_use_refused() {
+void test_x18_rewrite_simple() {
     test::ElfSpec spec;
-    spec.code = {0x91000412, a64::kRet};  // add x18, x0, #1 ; ret
+    // add x18, x0, #1 ; ret
+    spec.code = {0x91000412, a64::kRet};
     spec.symbols.push_back({"x18_fn", 0x1000, 8});
     Analysis analysis = analyze_elf(test::build_test_elf(spec));
-    expect(!analysis.ok(), "x18 use is refused");
-    expect(analysis.x18_uses == 1 && analysis.first_x18 == 0x1000,
-           "x18 refusal counts one use at 0x1000");
-    expect(has_refusal(analysis,
-                       "x18 is reserved on iOS and not rewritten yet (1 use, first at 0x1000)"),
-           "x18 refusal names the count and address");
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "x18 use is rewritten, not refused");
+    expect(analysis.x18_uses == 1 && analysis.x18_rewrites == 1 &&
+               analysis.x18_refusals == 0 && analysis.first_x18 == 0x1000,
+           "x18 simple rewrite counts one use at 0x1000");
+    expect(analysis.sites.size() == 1 && analysis.sites[0].kind == SiteKind::X18Small,
+           "x18 simple use gets a small island");
     std::string error;
     const std::vector<uint8_t> container = build_container(analysis, error);
-    expect(container.empty() && !error.empty(), "x18 refusal produces no container");
+    expect(error.empty(), "x18 simple ELF converts: " + error);
+    verify_container(analysis, container, "x18-simple");
 }
 
-void test_x18_multiple_uses_refused() {
+void test_x18_rewrite_multiple() {
     test::ElfSpec spec;
     // ret ; ldr x18, [x0] ; str x18, [x0, #8] ; ret
     spec.code = {a64::kRet, 0xf9400012, 0xf9000412, a64::kRet};
     spec.symbols.push_back({"x18_multi", 0x1000, 16});
     Analysis analysis = analyze_elf(test::build_test_elf(spec));
-    expect(!analysis.ok(), "multiple x18 uses are refused");
-    expect(analysis.x18_uses == 2 && analysis.first_x18 == 0x1004,
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "multiple x18 uses are rewritten, not refused");
+    expect(analysis.x18_uses == 2 && analysis.x18_rewrites == 2 &&
+               analysis.x18_refusals == 0 && analysis.first_x18 == 0x1004,
            "x18 uses are counted with the first address");
-    expect(has_refusal(analysis,
-                       "x18 is reserved on iOS and not rewritten yet (2 uses, first at 0x1004)"),
-           "x18 refusal uses the plural and the first address");
+    expect(analysis.sites.size() == 2 && analysis.sites[0].kind == SiteKind::X18Small &&
+               analysis.sites[1].kind == SiteKind::X18Small,
+           "both x18 memory uses get small islands");
     std::string error;
     const std::vector<uint8_t> container = build_container(analysis, error);
-    expect(container.empty() && !error.empty(), "multiple x18 uses produce no container");
+    expect(error.empty(), "multiple x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-multiple");
+}
+
+void test_x18_rewrite_big_and_mov() {
+    test::ElfSpec spec;
+    // ldr x18, [sp, #8] ; mov x0, x18 ; ret
+    spec.code = {a64::ldr_x(18, 31, 8), 0xaa1203e0, a64::kRet};
+    spec.symbols.push_back({"x18_big_fn", 0x1000, 12});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "x18 uses with SP/XZR fields are rewritten");
+    expect(analysis.x18_uses == 2 && analysis.x18_rewrites == 2 &&
+               analysis.x18_refusals == 0,
+           "big x18 uses are counted as rewritten");
+    expect(analysis.sites.size() == 2 && analysis.sites[0].kind == SiteKind::X18Big &&
+               analysis.sites[1].kind == SiteKind::X18Big,
+           "x18 uses naming a 31 field get big islands");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "big x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-big");
+}
+
+void test_x18_rewrite_cond_branches() {
+    test::ElfSpec spec;
+    spec.code = {
+        a64::encode_cbz(true, false, 18, 8),   // cbz x18, +8
+        a64::encode_cbz(false, true, 18, 8),   // cbnz w18, +8
+        a64::encode_tbz(false, 18, 5, 8),      // tbz w18, #5, +8
+        a64::encode_tbz(true, 18, 40, 4),      // tbnz x18, #40, +4
+        a64::kRet,
+    };
+    spec.symbols.push_back({"x18_cond", 0x1000, static_cast<uint64_t>(spec.code.size()) * 4});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "x18 compare/test branches are rewritten");
+    expect(analysis.x18_uses == 4 && analysis.x18_rewrites == 4 &&
+               analysis.x18_refusals == 0,
+           "four conditional x18 uses are rewritten");
+    expect(analysis.sites.size() == 4, "four conditional x18 sites");
+    for (const Site& site : analysis.sites) {
+        expect(site.kind == SiteKind::X18CondBranch, "conditional x18 site kind");
+    }
+    if (analysis.sites.size() == 4) {
+        expect(analysis.sites[0].target == 0x1008, "cbz x18 target");
+        expect(analysis.sites[1].target == 0x100c, "cbnz w18 target");
+        expect(analysis.sites[2].target == 0x1010, "tbz w18 target");
+        expect(analysis.sites[3].target == 0x1010, "tbnz x18 target");
+    }
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "conditional x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-cond");
+
+    test::ElfSpec back;
+    // ret ; cbz x18, -4 (backwards branch to the first instruction)
+    back.code = {a64::kRet, a64::encode_cbz(true, false, 18, -4)};
+    back.symbols.push_back({"x18_cond_back", 0x1000, 8});
+    Analysis back_analysis = analyze_elf(test::build_test_elf(back));
+    if (!back_analysis.ok()) dump_refusals(back_analysis);
+    expect(back_analysis.ok(), "backward conditional x18 branch is rewritten");
+    expect(back_analysis.sites.size() == 1 && back_analysis.sites[0].target == 0x1000,
+           "backward conditional x18 target is decoded");
+    std::string back_error;
+    const std::vector<uint8_t> back_container = build_container(back_analysis, back_error);
+    expect(back_error.empty(), "backward conditional x18 ELF converts: " + back_error);
+    verify_container(back_analysis, back_container, "x18-cond-back");
+}
+
+void test_x18_branch_refused() {
+    test::ElfSpec spec;
+    spec.code = {
+        0xD61F0240,  // br x18
+        0xD63F0240,  // blr x18
+        0xD65F0240,  // ret x18
+        0x74000012,  // compare-branch-register family with Rt = x18
+        0x75000012,  // compare-register-immediate branch family with Rt = x18
+    };
+    spec.symbols.push_back({"x18_branch", 0x1000, 20});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "x18 uses in branch instructions are refused");
+    expect(analysis.x18_uses == 5 && analysis.x18_rewrites == 0 &&
+               analysis.x18_refusals == 5 && analysis.first_x18_refusal == 0x1000,
+           "branch x18 refusals are counted");
+    expect(has_refusal(analysis,
+                       "x18 use in a branch instruction is not rewritten yet (5 uses, first at 0x1000)"),
+           "branch x18 refusal names the count and address");
+    expect(analysis.elf.reasons.size() == 1, "branch refusals share one reason");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(container.empty() && !error.empty(), "branch x18 refusal produces no container");
+}
+
+void test_x18_multi_register_refused() {
+    test::ElfSpec spec;
+    spec.code = {
+        0x48327c94,  // casp x18, x19, x20, x21, [x4]
+        0xF83F9032,  // st64b x18, [x1]
+        0xF83F9240,  // st64b x0, [x18]
+        0x19320C20,  // rcwcasp x18, x19, x0, x1, [x1]
+        0xF832B020,  // st64bv x18, x0, [x1]
+        0xF83FD032,  // ld64b x18, [x1]
+        0xF83F9030,  // st64b x16, [x1] (block covers x16..x23, including x18)
+        0xF83FD02E,  // ld64b x14, [x1] (block covers x14..x21, including x18)
+    };
+    spec.symbols.push_back({"x18_multi_reg", 0x1000, 32});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "x18 uses in multi-register instructions are refused");
+    expect(analysis.x18_uses == 8 && analysis.x18_rewrites == 0 &&
+               analysis.x18_refusals == 8 && analysis.first_x18_refusal == 0x1000,
+           "multi-register x18 refusals are counted");
+    expect(has_refusal(analysis,
+                       "x18 use in a multi-register instruction is not rewritten yet (8 uses, first at 0x1000)"),
+           "multi-register x18 refusal names the count and address");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(container.empty() && !error.empty(),
+           "multi-register x18 refusal produces no container");
+}
+
+void test_x18_atomic_single_rewritten() {
+    test::ElfSpec spec;
+    // rcwcas x18, x0, [x1] ; ret
+    spec.code = {0x19320820, a64::kRet};
+    spec.symbols.push_back({"x18_rcwcas", 0x1000, 8});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "single-register RCW CAS with x18 is rewritten");
+    expect(analysis.x18_uses == 1 && analysis.x18_rewrites == 1 &&
+               analysis.x18_refusals == 0 && analysis.sites.size() == 1 &&
+               analysis.sites[0].kind == SiteKind::X18Small,
+           "RCW CAS x18 gets a small island");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "RCW CAS x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-rcwcas");
+
+    test::ElfSpec lse128;
+    // rcwclrp x0, x18, [x1] ; ret
+    lse128.code = {0x19329020, a64::kRet};
+    lse128.symbols.push_back({"x18_rcwclrp", 0x1000, 8});
+    Analysis lse_analysis = analyze_elf(test::build_test_elf(lse128));
+    if (!lse_analysis.ok()) dump_refusals(lse_analysis);
+    expect(lse_analysis.ok(), "RCWCLRP with x18 is rewritten");
+    expect(lse_analysis.x18_uses == 1 && lse_analysis.x18_rewrites == 1 &&
+               lse_analysis.x18_refusals == 0 && lse_analysis.sites.size() == 1 &&
+               lse_analysis.sites[0].kind == SiteKind::X18Small,
+           "RCWCLRP x18 gets a small island");
+    std::string lse_error;
+    const std::vector<uint8_t> lse_container = build_container(lse_analysis, lse_error);
+    expect(lse_error.empty(), "RCWCLRP x18 ELF converts: " + lse_error);
+    verify_container(lse_analysis, lse_container, "x18-rcwclrp");
+}
+
+void test_x18_pc_relative_rewritten() {
+    // Direct rewrite checks: the PC-relative immediate is adjusted so the
+    // instruction reaches the same target from its island address.
+    const a64::X18Info adr = a64::analyze_x18(0x10000092);  // adr x18, +16
+    expect(adr.uses && adr.pc_relative == a64::X18PcRelative::Adr,
+           "PC-relative: adr x18 is classified as ADR");
+    uint32_t rewritten = 0;
+    uint32_t expected_adr = 0;
+    expect(a64::encode_adr(0x1100, 0x1010, 17, expected_adr),
+           "PC-relative: adr encode helper");
+    expect(a64::rewrite_x18_instruction(0x10000092, adr, 17, 0x1000, 0x1100,
+                                        rewritten) &&
+               rewritten == expected_adr,
+           "PC-relative: adr target is preserved from the new PC");
+    uint32_t adrp_word = 0;
+    expect(a64::encode_adrp(0x1000, 0x2000, 18, adrp_word),
+           "PC-relative: adrp encode helper");
+    const a64::X18Info adrp = a64::analyze_x18(adrp_word);
+    expect(adrp.uses && adrp.pc_relative == a64::X18PcRelative::Adrp,
+           "PC-relative: adrp x18 is classified as ADRP");
+    uint32_t expected_adrp = 0;
+    expect(a64::encode_adrp(0x2400, 0x2000, 17, expected_adrp),
+           "PC-relative: adrp expected encoding");
+    expect(a64::rewrite_x18_instruction(adrp_word, adrp, 17, 0x1000, 0x2400,
+                                        rewritten) &&
+               rewritten == expected_adrp,
+           "PC-relative: adrp page is preserved from the new page");
+    const uint32_t lit_word = 0x58000000U | (2U << 5) | 18U;  // ldr x18, +8
+    const a64::X18Info lit = a64::analyze_x18(lit_word);
+    expect(lit.uses && lit.pc_relative == a64::X18PcRelative::Literal,
+           "PC-relative: ldr literal x18 is classified as literal");
+    expect(a64::rewrite_x18_instruction(lit_word, lit, 17, 0x1000, 0x1100,
+                                        rewritten),
+           "PC-relative: ldr literal rewrite fits");
+    const uint32_t lit_expected =
+        0x58000000U | ((static_cast<uint32_t>(-62) & 0x7FFFFU) << 5) | 17U;
+    expect(rewritten == lit_expected,
+           "PC-relative: ldr literal offset is adjusted from the new PC");
+    expect(!a64::rewrite_x18_instruction(lit_word, lit, 17, 0x1000, 0x2000000,
+                                         rewritten),
+           "PC-relative: ldr literal out of range is rejected");
+
+    test::ElfSpec spec;
+    spec.code = {0x10000092, adrp_word, lit_word, a64::kRet};
+    spec.symbols.push_back({"x18_pc_rel", 0x1000, 16});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "PC-relative x18 instructions are rewritten");
+    expect(analysis.x18_uses == 3 && analysis.x18_rewrites == 3 &&
+               analysis.x18_refusals == 0 && analysis.sites.size() == 3,
+           "PC-relative x18 uses are counted as rewritten");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "PC-relative x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-pc-relative");
+}
+
+void test_x18_pair_fields_rewritten() {
+    test::ElfSpec spec;
+    // ldp x18, x19, [x0] ; ldp x19, x18, [x0] ; ret
+    spec.code = {0xa9404c12, 0xa9404813, a64::kRet};
+    spec.symbols.push_back({"x18_pair", 0x1000, 12});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "x18 in load-pair fields is rewritten");
+    expect(analysis.x18_uses == 2 && analysis.x18_rewrites == 2 &&
+               analysis.x18_refusals == 0 && analysis.sites.size() == 2,
+           "load-pair x18 uses are counted");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "load-pair x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-pair");
+}
+
+void test_x18_tp_combined_and_tpidrro_refused() {
+    test::ElfSpec spec;
+    spec.code = {a64::mrs_tpidr_el0(18), a64::msr_tpidr_el0(18), a64::kRet};
+    spec.symbols.push_back({"x18_tp", 0x1000, 12});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "TPIDR_EL0 moves through x18 are rewritten");
+    expect(analysis.tp_reads == 0 && analysis.tp_writes == 0,
+           "TPIDR_EL0/x18 sites are not counted as plain TP sites");
+    expect(analysis.x18_uses == 2 && analysis.x18_rewrites == 2 &&
+               analysis.x18_refusals == 0 && analysis.sites.size() == 2,
+           "TPIDR_EL0/x18 sites are counted as x18 rewrites");
+    if (analysis.sites.size() == 2) {
+        expect(analysis.sites[0].kind == SiteKind::TpReadX18,
+               "mrs x18, TPIDR_EL0 gets a combined read island");
+        expect(analysis.sites[1].kind == SiteKind::TpWriteX18,
+               "msr TPIDR_EL0, x18 gets a combined write island");
+    }
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "TPIDR_EL0/x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-tp");
+
+    test::ElfSpec bad;
+    // mrs x18, TPIDRRO_EL0 ; ret
+    bad.code = {0xD53BD072, a64::kRet};
+    bad.symbols.push_back({"x18_tpidrro", 0x1000, 8});
+    Analysis bad_analysis = analyze_elf(test::build_test_elf(bad));
+    expect(!bad_analysis.ok(), "mrs x18, TPIDRRO_EL0 is refused");
+    expect(bad_analysis.x18_uses == 1 && bad_analysis.x18_rewrites == 0 &&
+               bad_analysis.x18_refusals == 1 && bad_analysis.first_x18_refusal == 0x1000,
+           "TPIDRRO_EL0 x18 refusal is counted");
+    expect(has_refusal(bad_analysis,
+                       "x18 use in an unsupported thread-pointer instruction is not rewritten yet (1 use, first at 0x1000)"),
+           "TPIDRRO_EL0 x18 refusal names the count and address");
+    std::string bad_error;
+    const std::vector<uint8_t> bad_container = build_container(bad_analysis, bad_error);
+    expect(bad_container.empty() && !bad_error.empty(),
+           "TPIDRRO_EL0 x18 refusal produces no container");
+}
+
+void test_x18_classification_and_encoders() {
+    const a64::X18Info add = a64::analyze_x18(0x91000412);  // add x18, x0, #1
+    expect(add.uses && !add.branch && !add.cond_branch && !add.multi_register &&
+               !add.unsupported_tp,
+           "classification: add x18 is a plain use");
+    expect(add.x18_bits == 0x1FU,
+           "classification: add x18 marks the Rd field");
+    expect(add.field_bits == ((0x1FU << 5) | 0x1FU),
+           "classification: add x18 tracks Rd and Rn fields");
+    const a64::X18Info cbz = a64::analyze_x18(a64::encode_cbz(true, false, 18, 8));
+    expect(cbz.uses && cbz.cond_branch && !cbz.branch && cbz.x18_bits == 0x1FU,
+           "classification: cbz x18 is a conditional branch");
+    const a64::X18Info br = a64::analyze_x18(0xD61F0240);  // br x18
+    expect(br.uses && br.branch && !br.cond_branch,
+           "classification: br x18 is a branch");
+    const a64::X18Info casp = a64::analyze_x18(0x48327c94);  // casp x18, x19, ...
+    expect(casp.uses && casp.multi_register, "classification: casp x18 is multi-register");
+    const a64::X18Info ls64 = a64::analyze_x18(0xF83F9032);  // st64b x18, [x1]
+    expect(ls64.uses && ls64.multi_register, "classification: st64b x18 is multi-register");
+    const a64::X18Info rcwpair = a64::analyze_x18(0x19320C20);  // rcwcasp x18, ...
+    expect(rcwpair.uses && rcwpair.multi_register,
+           "classification: rcwcasp x18 is multi-register");
+    const a64::X18Info tpidrro = a64::analyze_x18(0xD53BD072);  // mrs x18, tpidrro_el0
+    expect(tpidrro.uses && tpidrro.unsupported_tp,
+           "classification: TPIDRRO_EL0 x18 is unsupported");
+    const a64::X18Info tpidr = a64::analyze_x18(a64::mrs_tpidr_el0(18));
+    expect(tpidr.uses && !tpidr.unsupported_tp && !tpidr.branch && !tpidr.multi_register,
+           "classification: TPIDR_EL0 x18 is handled by the TP island");
+
+    a64::X18Scratch scratch;
+    expect(a64::choose_x18_scratch(0x91000412, add, false, scratch) &&
+               scratch.block == 16 && scratch.value == 17,
+           "scratch: add x18 chooses x16/x17");
+    expect(a64::substitute_x18_fields(0x91000412, add, 17) == 0x91000411U,
+           "substitute: add x18, x0, #1 becomes add x17, x0, #1");
+    const uint32_t big_word = a64::ldr_x(18, 31, 8);
+    const a64::X18Info big = a64::analyze_x18(big_word);
+    expect(big.uses && a64::gpr_field_has_value(big_word, big.field_bits, 31),
+           "scratch: big instruction names a 31 field");
+    expect(a64::choose_x18_scratch(big_word, big, true, scratch) &&
+               scratch.extra == 16 && scratch.block == 17 && scratch.value == 15,
+           "scratch: big instruction chooses three distinct registers");
+    expect(a64::substitute_x18_fields(big_word, big, 15) == a64::ldr_x(15, 31, 8),
+           "substitute: big instruction keeps the SP field and replaces x18");
+    expect(!a64::uses_x18(a64::substitute_x18_fields(big_word, big, 15)),
+           "substitute: rewritten big instruction has no x18");
+
+    // Known encodings verified with GNU as/objdump (aarch64-linux-gnu).
+    expect(a64::stp_pre_index(3, 5, 31, -16) == 0xA9BF17E3U, "stp pre-index encoding");
+    expect(a64::ldp_post_index(3, 5, 31, 16) == 0xA8C117E3U, "ldp post-index encoding");
+    expect(a64::stp_pre_index(7, 16, 31, -16) == 0xA9BF43E7U, "stp pre-index x7/x16 encoding");
+    expect(a64::ldp_post_index(7, 16, 31, 16) == 0xA8C143E7U, "ldp post-index x7/x16 encoding");
+    expect(a64::stp_pre_index(16, 17, 31, -16) == a64::kStpX16X17PreIndex,
+           "stp x16/x17 constant matches encoder");
+    expect(a64::ldp_post_index(16, 17, 31, 16) == a64::kLdpX16X17PostIndex,
+           "ldp x16/x17 constant matches encoder");
+    expect(a64::stp_pre_index(3, 5, 31, -512) == 0xA9A017E3U,
+           "stp pre-index -512 encoding");
+    expect(a64::sub_imm(5, 5, 32) == 0xD10080A5U, "sub immediate encoding");
+    expect(a64::add_imm(31, 31, 16) == 0x910043FFU, "add sp #16 encoding");
+    expect(a64::add_imm(31, 31, 512) == 0x910803FFU, "add sp #512 encoding");
+    expect(a64::add_imm(17, 5, 32) == 0x910080B1U, "add block save top encoding");
+    expect(a64::ldr_x(17, 31, 0) == 0xF94003F1U, "ldr [sp] encoding");
+    expect(a64::ldr_x(17, 31, 8) == 0xF94007F1U, "ldr [sp, #8] encoding");
+    expect(a64::ldr_x(17, 16, 48) == 0xF9401A11U, "ldr [x16, #48] encoding");
+    expect(a64::str_x(17, 16, 0) == 0xF9000211U, "str [x16] encoding");
+    expect(a64::ldr_x(17, 16, 8) == 0xF9400611U, "ldr [x16, #8] encoding");
+    expect(a64::str_x(17, 16, 16) == 0xF9000A11U, "str [x16, #16] encoding");
+    expect(a64::mrs_tpidrro_el0(5) == 0xD53BD065U, "mrs tpidrro_el0 encoding");
+    expect(a64::and_clear_low_three_bits(5) == 0x927DF0A5U, "and #~7 encoding");
+    expect(a64::mov_x(0, 18) == 0xAA1203E0U, "mov x0, x18 encoding");
+    expect(a64::mov_x(16, 31) == 0xAA1F03F0U, "mov x16, xzr encoding");
+    expect(a64::encode_cbz(true, false, 17, 12) == 0xB4000071U, "cbz encoding");
+    expect(a64::encode_cbz(false, true, 17, 12) == 0x35000071U, "cbnz w encoding");
+    expect(a64::encode_tbz(false, 17, 5, 12) == 0x36280071U, "tbz w encoding");
+    expect(a64::encode_tbz(true, 17, 40, 12) == 0xB7400071U, "tbnz x encoding");
+    uint32_t local = 0;
+    expect(a64::rewrite_cond_branch_local(0xB4000012, 17, 12, local) &&
+               local == 0xB4000071U,
+           "conditional branch local rewrite encoding");
+    uint64_t target = 0;
+    expect(a64::cond_branch_target(0x1000, a64::encode_cbz(true, false, 18, 8), target) &&
+               target == 0x1008,
+           "cbz target decoding (forward)");
+    expect(a64::cond_branch_target(0x1004, a64::encode_tbz(true, 18, 40, -4), target) &&
+               target == 0x1000,
+           "tbnz target decoding (backward)");
 }
 
 void test_x18_simd_and_immediates_allowed() {
@@ -683,20 +1229,25 @@ void test_x18_simd_and_immediates_allowed() {
     verify_container(analysis, container, "x18-free");
 }
 
-void test_x18_refusal_combines_with_svc() {
+void test_x18_rewrite_combines_with_bad_svc() {
     test::ElfSpec spec;
     spec.code = {0x91000412, a64::svc(5), a64::kRet};  // add x18 ; svc #5 ; ret
     spec.symbols.push_back({"x18_svc_fn", 0x1000, 12});
     Analysis analysis = analyze_elf(test::build_test_elf(spec));
-    expect(!analysis.ok(), "x18 plus a bad svc is refused");
-    expect(analysis.x18_uses == 1 && has_refusal(analysis, "x18 is reserved on iOS"),
-           "combined refusal still reports the x18 use");
+    expect(!analysis.ok(), "rewritten x18 plus a bad svc is still refused");
+    expect(analysis.x18_uses == 1 && analysis.x18_rewrites == 1 &&
+               analysis.x18_refusals == 0,
+           "combined analysis still rewrites the x18 use");
     expect(has_refusal(analysis, "non-zero immediate"),
-           "combined refusal still reports the bad svc immediate");
-    expect(analysis.elf.reasons.size() == 2, "combined refusal lists both reasons at once");
+           "combined analysis reports the bad svc immediate");
+    expect(!has_refusal(analysis, "x18 use in"), "combined analysis has no x18 refusal");
+    expect(analysis.elf.reasons.size() == 1,
+           "combined analysis lists only the svc refusal");
+    expect(analysis.sites.size() == 1 && analysis.sites[0].kind == SiteKind::X18Small,
+           "combined analysis keeps the x18 site for diagnostics");
 }
 
-void test_x18_eh_frame_only_refused() {
+void test_x18_eh_frame_only_rewritten() {
     test::ElfSpec spec;
     spec.code = {0x91000412, a64::kRet};  // add x18, x0, #1 ; ret
     spec.include_symtab = false;
@@ -720,11 +1271,17 @@ void test_x18_eh_frame_only_refused() {
         0,                        // augmentation length
     };
     Analysis analysis = analyze_elf(test::build_test_elf(spec));
-    expect(!analysis.ok(), "x18 use in an .eh_frame-only ELF is refused");
-    expect(analysis.x18_uses == 1 && analysis.first_x18 == 0x1000,
-           "stripped x18 ELF counts one use at 0x1000 from .eh_frame");
-    expect(has_refusal(analysis, "x18 is reserved on iOS and not rewritten yet (1 use, first at 0x1000)"),
-           "stripped x18 ELF refusal names the count and address");
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "x18 use in an .eh_frame-only ELF is rewritten");
+    expect(analysis.x18_uses == 1 && analysis.x18_rewrites == 1 &&
+               analysis.x18_refusals == 0 && analysis.first_x18 == 0x1000,
+           "stripped x18 ELF finds and rewrites one use at 0x1000 from .eh_frame");
+    expect(analysis.sites.size() == 1 && analysis.sites[0].kind == SiteKind::X18Small,
+           "stripped x18 ELF gets a small island");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "stripped x18 ELF converts: " + error);
+    verify_container(analysis, container, "x18-eh-frame");
 }
 
 void test_sve_sme_refused() {
@@ -758,16 +1315,27 @@ void test_x18_fixture(const std::string& dir) {
     const std::vector<uint8_t> bytes = read_file(dir + "/libprobe_x18.so");
     expect(!bytes.empty(), "fixture libprobe_x18.so is readable");
     Analysis analysis = analyze_elf(bytes);
-    expect(!analysis.ok(), "libprobe_x18.so is refused");
-    expect(analysis.x18_uses == 4, "libprobe_x18.so has four x18 uses");
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "libprobe_x18.so converts without refusals");
+    expect(analysis.x18_uses == 4 && analysis.x18_rewrites == 4 &&
+               analysis.x18_refusals == 0,
+           "libprobe_x18.so has four rewritten x18 uses");
     expect(!analysis.function_ranges.empty() &&
                analysis.first_x18 == analysis.function_ranges.front().start,
            "libprobe_x18.so first x18 use is the first instruction of pk_x18_add");
-    expect(has_refusal(analysis, "x18 is reserved on iOS and not rewritten yet (4 uses, first at 0x"),
-           "libprobe_x18.so refusal names four uses and the first address");
+    expect(analysis.sites.size() == 4, "libprobe_x18.so has four x18 sites");
+    int small = 0;
+    int big = 0;
+    for (const Site& site : analysis.sites) {
+        if (site.kind == SiteKind::X18Small) ++small;
+        if (site.kind == SiteKind::X18Big) ++big;
+    }
+    expect(small == 3 && big == 1,
+           "libprobe_x18.so gets three small islands and one big island (mov x0, x18 names xzr)");
     std::string error;
     const std::vector<uint8_t> container = build_container(analysis, error);
-    expect(container.empty() && !error.empty(), "libprobe_x18.so refusal produces no container");
+    expect(error.empty(), "libprobe_x18.so converts: " + error);
+    verify_container(analysis, container, "libprobe_x18.so");
 }
 
 }  // namespace
@@ -787,11 +1355,20 @@ int main(int argc, char** argv) {
     test_no_function_ranges_refused();
     test_invalid_inputs_refused();
     test_x18_decoder();
-    test_x18_use_refused();
-    test_x18_multiple_uses_refused();
+    test_x18_classification_and_encoders();
+    test_x18_rewrite_simple();
+    test_x18_rewrite_multiple();
+    test_x18_rewrite_big_and_mov();
+    test_x18_rewrite_cond_branches();
+    test_x18_branch_refused();
+    test_x18_multi_register_refused();
+    test_x18_atomic_single_rewritten();
+    test_x18_pc_relative_rewritten();
+    test_x18_pair_fields_rewritten();
+    test_x18_tp_combined_and_tpidrro_refused();
     test_x18_simd_and_immediates_allowed();
-    test_x18_refusal_combines_with_svc();
-    test_x18_eh_frame_only_refused();
+    test_x18_rewrite_combines_with_bad_svc();
+    test_x18_eh_frame_only_rewritten();
     test_sve_sme_refused();
     test_x18_fixture(fixtures);
     if (g_failures != 0) {
