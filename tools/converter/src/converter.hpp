@@ -59,6 +59,7 @@ enum class SiteKind {
     Svc,
     NopRead,
     X18Small,
+    X18Literal,
     X18Big,
     X18CondBranch,
 };
@@ -68,7 +69,7 @@ struct Site {
     SiteKind kind = SiteKind::TpRead;
     uint8_t reg = 0;
     uint64_t target = 0;  // X18CondBranch guest target
-    uint32_t word = 0;    // original instruction (X18Small/X18Big/X18CondBranch)
+    uint32_t word = 0;    // original instruction (X18Small/X18Literal/X18Big/X18CondBranch)
 };
 
 struct Analysis {
