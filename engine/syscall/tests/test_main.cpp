@@ -916,6 +916,150 @@ void test_create_stat_dirs() {
              -abi::kEinval);
 }
 
+void test_readlinkat() {
+    Fixture f;
+    write_host_file(f.temp.data / "in.txt", "hello world");
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+    std::error_code symlink_error;
+    std::filesystem::create_symlink("libfoo.so", f.temp.system / "lib" / "link.so",
+                                    symlink_error);
+    CHECK(!symlink_error);
+
+    const std::int64_t file_fd = open_at(f, abi::kAtFdcwd,
+                                         "/data/data/com.example.probe/in.txt", abi::kORdonly);
+    CHECK(file_fd >= 3);
+    const std::int64_t dirfd = open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe",
+                                       abi::kORdonly);
+    CHECK(dirfd >= 3);
+    const std::int64_t nested_fd = open_at(f, static_cast<int>(dirfd), "in.txt", abi::kORdonly);
+    CHECK(nested_fd >= 3);
+    const std::int64_t nullfd = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly);
+    CHECK(nullfd >= 3);
+    const std::int64_t memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("probe"), 0});
+    CHECK(memfd >= 3);
+
+    char buffer[256];
+    auto read_link = [&](int relative_dirfd, const char* path, std::size_t size) -> std::int64_t {
+        std::memset(buffer, 0x5A, sizeof buffer);
+        return f.invoke(abi::kSysReadlinkat,
+                        {static_cast<std::uint64_t>(static_cast<std::int64_t>(relative_dirfd)),
+                         ptr_of(path), ptr_of(buffer), static_cast<std::uint64_t>(size)});
+    };
+    auto expect_link = [&](int relative_dirfd, const char* path, const std::string& expected) {
+        const std::int64_t result = read_link(relative_dirfd, path, sizeof buffer);
+        CHECK_EQ(result, static_cast<std::int64_t>(expected.size()));
+        CHECK(result >= 0 &&
+              std::memcmp(buffer, expected.data(), static_cast<std::size_t>(result)) == 0);
+        CHECK(result >= 0 && result < static_cast<std::int64_t>(sizeof buffer) &&
+              buffer[result] == 0x5A);  // readlinkat does not append a NUL byte
+    };
+
+    expect_link(abi::kAtFdcwd, "/proc/self/cwd", "/");
+    expect_link(abi::kAtFdcwd, "/proc/self/fd/0", "/dev/stdin");
+    expect_link(abi::kAtFdcwd, "/proc/self/fd/1", "/dev/stdout");
+    expect_link(abi::kAtFdcwd, "/proc/self/fd/2", "/dev/stderr");
+
+    // Truncation copies only the first bytes and does not NUL-terminate.
+    const std::string file_path = "/data/data/com.example.probe/in.txt";
+    const std::string file_link = "/proc/self/fd/" + std::to_string(file_fd);
+    const std::int64_t truncated = read_link(abi::kAtFdcwd, file_link.c_str(), 5);
+    CHECK_EQ(truncated, 5);
+    CHECK(std::memcmp(buffer, "/data", 5) == 0);
+    CHECK_EQ(buffer[5], 0x5A);
+
+    // Full virtual paths for files, directories, devices and memfds.
+    expect_link(abi::kAtFdcwd, file_link.c_str(), file_path);
+    const std::string dir_link = "/proc/self/fd/" + std::to_string(dirfd);
+    expect_link(abi::kAtFdcwd, dir_link.c_str(), "/data/data/com.example.probe");
+    const std::string nested_link = "/proc/self/fd/" + std::to_string(nested_fd);
+    expect_link(abi::kAtFdcwd, nested_link.c_str(), file_path);
+    const std::string null_link = "/proc/self/fd/" + std::to_string(nullfd);
+    expect_link(abi::kAtFdcwd, null_link.c_str(), "/dev/null");
+    const std::string memfd_link = "/proc/self/fd/" + std::to_string(memfd);
+    expect_link(abi::kAtFdcwd, memfd_link.c_str(), "/memfd:probe");
+
+    // Relative path through a root directory descriptor.
+    const std::int64_t rootfd = open_at(f, abi::kAtFdcwd, "/", abi::kORdonly | abi::kODirectory);
+    CHECK(rootfd >= 3);
+    const std::string relative_link = "proc/self/fd/" + std::to_string(file_fd);
+    expect_link(static_cast<int>(rootfd), relative_link.c_str(), file_path);
+    // dup shares the open file description, so the fd link is the same.
+    const std::int64_t dupfd = f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(file_fd)});
+    CHECK(dupfd >= 3);
+    const std::string dup_link = "/proc/self/fd/" + std::to_string(dupfd);
+    expect_link(abi::kAtFdcwd, dup_link.c_str(), file_path);
+
+    // Error cases.
+    CHECK_EQ(read_link(abi::kAtFdcwd, file_link.c_str(), 0), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of(file_link.c_str()), 0, 16}),
+             -abi::kEfault);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/data/data/com.example.probe/in.txt", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/data/data/com.example.probe", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/dev/null", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/data/data/com.example.probe/missing", 64),
+             -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/fd/9999", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/fd/abc", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/fd/", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (file_link + "/").c_str(), 64), -abi::kEnotdir);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (file_link + "/.").c_str(), 64), -abi::kEnotdir);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (file_link + "/..").c_str(), 64), -abi::kEnotdir);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (file_link + "/x").c_str(), 64), -abi::kEnotdir);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/cwd/", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/cwd/.", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/cwd/..", 64), -abi::kEinval);
+    const std::string dir_link_slash = dir_link + "/";
+    const std::string dir_link_dot = dir_link + "/.";
+    const std::string dir_link_dotdot = dir_link + "/..";
+    CHECK_EQ(read_link(abi::kAtFdcwd, dir_link_slash.c_str(), 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, dir_link_dot.c_str(), 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, dir_link_dotdot.c_str(), 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (dir_link + "/in.txt").c_str(), 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, (dir_link + "/missing").c_str(), 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/cwd/data", 64), -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/cwd/missing", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/fd/9999/.", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/fd/abc/x", 64), -abi::kEnoent);
+    // bufsiz is a signed 32-bit int on Linux; negative and oversized values
+    // (whose low 32 bits are zero or negative) are EINVAL.
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/proc/self/cwd"), ptr_of(buffer), 0xffffffffULL}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/proc/self/cwd"), ptr_of(buffer), 0x80000000ULL}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       ptr_of("/proc/self/cwd"), ptr_of(buffer), 0x100000000ULL}),
+             -abi::kEinval);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/exe", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/proc/self/maps", 64), -abi::kEnoent);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "", 64), -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                       0, ptr_of(buffer), 64}),
+             -abi::kEfault);
+    CHECK_EQ(read_link(9999, "x", 64), -abi::kEbadf);
+    CHECK_EQ(read_link(static_cast<int>(file_fd), "x", 64), -abi::kEnotdir);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/system/lib/link.so", 64), -abi::kEnosys);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/system/lib/link.so/child", 64), -abi::kEloop);
+    CHECK_EQ(f.layer->unsupported_total(), 0);
+
+    // Closing the descriptor removes its proc link; a duplicate keeps it.
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(file_fd)});
+    CHECK_EQ(read_link(abi::kAtFdcwd, file_link.c_str(), 64), -abi::kEnoent);
+    const std::int64_t dup_result = read_link(abi::kAtFdcwd, dup_link.c_str(), 64);
+    CHECK_EQ(dup_result, static_cast<std::int64_t>(file_path.size()));
+    CHECK(dup_result >= 0 &&
+          std::memcmp(buffer, file_path.data(), static_cast<std::size_t>(dup_result)) == 0);
+    CHECK(dup_result >= 0 && buffer[dup_result] == 0x5A);
+}
+
 void test_memfd_dup_fcntl_iovec() {
     Fixture f;
     const std::int64_t fd = f.invoke(abi::kSysMemfdCreate, {ptr_of("test"), 1});
@@ -1232,12 +1376,12 @@ void test_unsupported() {
     Fixture f;
     CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);  // socket
     CHECK_EQ(f.invoke(198, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(78, {}), -abi::kEnosys);   // readlinkat
+    CHECK_EQ(f.invoke(199, {}), -abi::kEnosys);  // socketpair
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
     CHECK_EQ(f.layer->unsupported_total(), 4);
     const auto counts = f.layer->unsupported_syscalls();
     CHECK_EQ(counts.at(198), 2);
-    CHECK_EQ(counts.at(78), 1);
+    CHECK_EQ(counts.at(199), 1);
     CHECK_EQ(counts.at(139), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
@@ -1254,6 +1398,7 @@ int main() {
     test_brk();
     test_virtual_paths();
     test_create_stat_dirs();
+    test_readlinkat();
     test_memfd_dup_fcntl_iovec();
     test_time_random_process();
     test_futex();
