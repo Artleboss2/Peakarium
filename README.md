@@ -25,7 +25,7 @@ environment the APK needs.
 
 The build side runs on the computer: `APK → peakarium inspect → plan → converter v0 → IPA`.
 The device side runs on the iPhone 11: `IPA → Sideloadly → Peakarium shell → runtime → converted libraries`.
-Milestone 1 is active; the loader, syscall layer and guest system are still planned.
+Milestone 1 is active: converter v0, the signing gate harness, `peakarium build`, and the loader/syscall v0 cores exist; guest system and probe runtime are still planned.
 
 ## Roadmap at a glance
 
@@ -41,7 +41,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 ## Repository map
 
 <p align="center">
-  <img src="docs/images/repository-map.svg" alt="Peakarium repository tree with existing folders and the planned engine" width="100%">
+  <img src="docs/images/repository-map.svg" alt="Peakarium repository tree with build tools, engine v0 cores and planned runtime parts" width="100%">
 </p>
 
 | Path | What lives there |
@@ -52,7 +52,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 | [`tools/converter`](tools/converter) | C++20 converter v0: ELF → Mach-O container |
 | [`Tests/PeakariumCoreTests`](Tests/PeakariumCoreTests) | XCTest suite and its launch-state graph |
 | [`docs`](docs) | product, architecture, roadmap and container format |
-| `engine/` | planned runtime: loader, syscalls, guest system, graphics |
+| `engine/` | runtime cores: loader v0 and syscall v0; guest system, JVM, graphics planned |
 
 ## Run the checks
 
@@ -60,19 +60,25 @@ Every milestone ends with a check on the iPhone 11 — details in
 swift test                                                              # PeakariumCore (macOS)
 python3 -m unittest discover -s tools/peakarium/tests -t tools/peakarium  # CLI
 make -C tools/converter test                                            # converter v0 (C++20)
+make -C engine/loader test                                              # loader v0 core (C++20)
+make -C engine/syscall test                                             # syscall layer v0 core (C++20)
 ```
 
 ## Status
 
 Milestone 0 is done: repository structure, specifications, the app shell, and
 the first build-time tool (`peakarium inspect`). Milestone 1 (Probe) has
-started with the build-time converter v0 and the signing gate harness:
-`peakarium signing-gate` stages a test IPA with a converted container in
-`Frameworks/`, and the shell reports whether dyld loaded it. The converter is
-tested here; the signing gate still has to be built with xtool, signed with
-Sideloadly and run on the iPhone 11. The runtime engine and the full probe
-app do not exist yet, so the base IPA built from this tree is still the shell
-showing the Peakarium home screen.
+started with the build-time converter v0, the signing gate harness
+(`peakarium signing-gate` stages a test IPA with a converted container in
+`Frameworks/`, and the shell reports whether dyld loaded it), `peakarium
+build <apk>` (inspects, converts arm64 libraries, stages assets and
+`peakarium.json`, zips an unsigned IPA from a prebuilt app bundle), and the
+portable loader and syscall cores v0 in `engine/loader` and `engine/syscall`.
+All of these are tested here; the signing gate still has to be built with
+xtool, signed with Sideloadly and run on the iPhone 11, and the engine cores
+are not yet wired into the app. The guest system, the probe app and the
+runtime start do not exist yet, so the base IPA built from this tree is still
+the shell showing the Peakarium home screen.
 
 ## Documentation
 
