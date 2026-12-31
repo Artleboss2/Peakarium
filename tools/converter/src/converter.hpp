@@ -51,12 +51,24 @@ struct ElfImage {
     const Section* find_section(const std::string& name) const;
 };
 
-enum class SiteKind { TpRead, TpWrite, Svc, NopRead };
+enum class SiteKind {
+    TpRead,
+    TpWrite,
+    TpReadX18,
+    TpWriteX18,
+    Svc,
+    NopRead,
+    X18Small,
+    X18Big,
+    X18CondBranch,
+};
 
 struct Site {
     uint64_t vaddr = 0;
     SiteKind kind = SiteKind::TpRead;
     uint8_t reg = 0;
+    uint64_t target = 0;  // X18CondBranch guest target
+    uint32_t word = 0;    // original instruction (X18Small/X18Big/X18CondBranch)
 };
 
 struct Analysis {
@@ -69,6 +81,9 @@ struct Analysis {
     uint64_t nop_reads = 0;
     uint64_t x18_uses = 0;
     uint64_t first_x18 = 0;
+    uint64_t x18_rewrites = 0;
+    uint64_t x18_refusals = 0;
+    uint64_t first_x18_refusal = 0;
     uint64_t sve_sme_instructions = 0;
     uint64_t first_sve_sme = 0;
 
