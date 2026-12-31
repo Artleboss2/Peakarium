@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import struct
 import subprocess
 import tempfile
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from .packaging import write_ipa
 
 PROBE_NAME = "libprobe.dylib"
 PROBE_BUNDLE_PATH = f"Frameworks/{PROBE_NAME}"
@@ -160,24 +160,6 @@ def _run_converter(converter: Path, fixture: Path, destination: Path) -> None:
         raise SigningGateError(f"converter did not write {destination}")
 
 
-def _write_ipa(payload: Path, destination: Path) -> int:
-    entries = 0
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(payload.rglob("*"), key=lambda item: item.as_posix()):
-            arcname = path.relative_to(payload.parent).as_posix()
-            if path.is_symlink():
-                info = zipfile.ZipInfo(arcname)
-                info.create_system = 3
-                info.external_attr = (stat.S_IFLNK | 0o777) << 16
-                archive.writestr(info, os.readlink(path))
-            elif path.is_dir():
-                archive.write(path, arcname + "/")
-            else:
-                archive.write(path, arcname)
-            entries += 1
-    return entries
-
-
 def stage_signing_gate(
     *,
     app: Path,
@@ -218,7 +200,7 @@ def stage_signing_gate(
         ) as temporary_file:
             temporary_ipa = Path(temporary_file.name)
         try:
-            entry_count = _write_ipa(payload, temporary_ipa)
+            entry_count = write_ipa(payload, temporary_ipa)
             os.replace(temporary_ipa, output)
         except BaseException:
             temporary_ipa.unlink(missing_ok=True)
