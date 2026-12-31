@@ -1,11 +1,13 @@
 # Building and installing on the Mac (xtool + Sideloadly)
 
 What this tree builds today: the Peakarium shell IPA with the home screen
-(milestone 0). Milestone 1 has started with the build-time converter v0
-(`tools/converter`), which builds and passes its tests on this machine; the
-runtime engine and the probe app do not exist yet. Use the shell IPA to
-validate the toolchain and install flow on the iPhone 11; the first IPA with
-real native code arrives later in milestone 1 (`docs/roadmap.md`).
+(milestone 0), plus the milestone 1 signing gate harness. Converter v0
+(`tools/converter`) turns the probe fixture into a Mach-O container;
+`peakarium signing-gate` adds it to `Frameworks/` in the xtool-built app and
+zips a test IPA, and the shell reports whether `dlopen` loaded it. The runtime
+engine and the full probe app do not exist yet. The signing gate still has to
+be built, signed with Sideloadly, and checked on the iPhone 11 as described
+below.
 
 ## One thing about xtool and Xcode
 
@@ -73,18 +75,48 @@ Step 5 writes the app to `xtool/Peakarium.app` and the IPA to
 `xtool/Peakarium.ipa` (the command prints the path). The build is unsigned;
 that is expected.
 
+## Build the signing gate IPA (milestone 1, step 2)
+
+The signing gate proves one thing before the loader is written: Sideloadly
+re-signs nested dylibs in `Frameworks/`. Build the shell, convert the probe
+fixture, stage the container and package an unsigned IPA:
+
+```sh
+# 1. Build the converter and the shell app
+make -C tools/converter
+xtool dev build --ipa --configuration release
+
+# 2. Stage the probe container and package the signing gate IPA
+PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate
+```
+
+The command defaults to `xtool/Peakarium.app` and writes
+`xtool/Peakarium-signing-gate.ipa`. It runs
+`tools/converter/build/peakarium-converter convert` on
+`tools/converter/tests/fixtures/libprobe.so`, checks the Mach-O container
+(arm64, iOS, no writable-and-executable segment, `PKRMACH1` metadata), copies
+the app bundle, adds `Frameworks/libprobe.dylib`, and zips
+`Payload/Peakarium.app`. It does not sign the IPA. Override the paths with
+`--app`, `--fixture`, `--converter`, and `--output`.
+
+The IPA contains no manifest, so the shell still shows its base home screen.
+The `Signing gate` line on the screen reports the `dlopen` result after
+Sideloadly signs and installs it (see the steps below).
+
 ## Install with Sideloadly
 
 1. Connect the iPhone 11, unlock it, and tap **Trust** on **Trust This
    Computer**.
-2. Open Sideloadly. Drag `xtool/Peakarium.ipa` into the window.
+2. Open Sideloadly. Drag `xtool/Peakarium.ipa` into the window; for the
+   signing gate, drag `xtool/Peakarium-signing-gate.ipa` instead.
 3. Enter your Apple ID. A free account is enough. Start.
 4. First launch only: enable **Developer Mode** (Settings > Privacy &
    Security > Developer Mode), reboot if iOS asks.
 5. First launch only: trust the developer in Settings > General > VPN &
    Device Management.
 6. Open Peakarium. It must show the Peakarium home screen with "Aucune
-   application embarquée" and no crash.
+   application embarquée" and no crash. For the signing gate IPA, the
+   `Signing gate` line must say `Conteneur chargé depuis Frameworks/`.
 
 Free Apple ID limits: the app stops opening after 7 days (Sideloadly signs it
 again), at most 3 sideloaded apps on the device, and no Increased Memory
@@ -92,17 +124,18 @@ Limit entitlement. Peakarium is built to need none of it.
 
 ## Assumption to check in milestone 1: Sideloadly and nested code
 
-The converted Android libraries will live in `Frameworks/`, and iOS allows
-loading them only if they are signed with the same certificate as the app.
-The working assumption is that Sideloadly re-signs nested code in
-`Frameworks/` along with the app. This is not verified yet; milestone 1
-checks it first on the iPhone 11.
+The converted Android libraries live in `Frameworks/`, and iOS allows loading
+them only if they are signed with the same certificate as the app. The
+signing gate IPA tests this assumption directly: its home screen says
+`Conteneur chargé depuis Frameworks/` when Sideloadly re-signed
+`Frameworks/libprobe.dylib` and `dlopen` loaded it. This check is still open
+until it runs on the iPhone 11.
 
-Fallbacks if Sideloadly leaves a nested dylib unsigned: ship each converted
-library as an embedded `.framework` bundle (the form iOS and Sideloadly
-handle by default), or sign the IPA with your own certificate before
-installing. The packaging tool owns the choice; nothing changes on the
-iPhone.
+If the line says `Chargement refusé — ...` with a code-signature error,
+Sideloadly left the nested dylib unsigned. Fallbacks: ship each converted
+library as an embedded `.framework` bundle (the form iOS and Sideloadly handle
+by default), or sign the IPA with your own certificate before installing. The
+packaging tool owns the choice; nothing changes on the iPhone.
 
 ## What is not needed
 
@@ -119,3 +152,10 @@ iPhone.
   Management trust step.
 - An APK shows "incompatible - no arm64-v8a library": that APK is 32-bit
   only or lacks native code; Peakarium cannot run it.
+- `peakarium signing-gate` says the app bundle is missing: run
+  `xtool dev build --ipa --configuration release` first, or pass `--app`.
+- `peakarium signing-gate` says the converter binary is missing: run
+  `make -C tools/converter`.
+- The `Signing gate` line says `Chargement refusé`: read the dyld message. A
+  code-signature error means Sideloadly did not re-sign the nested dylib; see
+  the fallback above.
