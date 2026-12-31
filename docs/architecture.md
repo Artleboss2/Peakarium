@@ -131,10 +131,11 @@ ranges that `.eh_frame` marks as functions:
   8; a big island does the same with the guest SP restored first (and saves
   scratch registers in the block save area) when the instruction names an
   SP/XZR field; conditional branches test the scratch and branch to a local
-  restore stub; PC-relative forms (`adr`, `adrp`, `ldr` literal) get their
-  immediate adjusted for the island address. `x18` uses in branch
-  instructions, implicit pair/list instructions (`casp`, `rcwcasp`, LS64) and
-  `TPIDRRO_EL0` accesses are refused.
+  restore stub; PC-relative forms rebuild their target in the island
+  (`adr`/`adrp` with `adrp`+`add`, `ldr` literal with `adrp`+`add` and an
+  indirect load of the original width). `x18` uses in branch instructions,
+  implicit pair/list/system-pair instructions (`casp`, `rcwcasp`, LS64,
+  `sysp`/`mrrs`/`msrr`) and `TPIDRRO_EL0` accesses are refused.
   SVE and SME encodings are not decoded; any SVE/SME instruction is refused
   because the A13 does not implement them.
 - **Page size**: libraries aligned for 4 KiB pages are shifted as a whole for
@@ -145,10 +146,12 @@ ranges that `.eh_frame` marks as functions:
   segments, missing or malformed function metadata, overlapping segments, and
   branches out of reach. The report lists every reason at once. The scan runs
   word by word inside function ranges: a literal-pool word that happens to
-  decode as an `x18` use or an SVE/SME instruction can cause a false refusal.
+  decode as a rewritten instruction can be patched, and a data word that
+  decodes as an `x18` use or an SVE/SME instruction can cause a false refusal.
 
 Each rewritten site is replaced in place and branches back to the next
-instruction, so other PC-relative references stay valid. The islands live in
+instruction, so other PC-relative references stay valid; PC-relative `x18`
+sites rebuild their own target inside the island. The islands live in
 their own RX segment (`__PEAKARIUM_TEXT`), separate from guest pages. The
 container is a Mach-O dylib with room for the code-signature load command and
 a metadata header in `__PEAKARIUM_DATA` (magic `PKRMACH1`, guest segment
