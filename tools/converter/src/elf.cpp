@@ -639,6 +639,10 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
                 if (analysis.x18_uses == 0) analysis.first_x18 = vaddr;
                 ++analysis.x18_uses;
             }
+            if (a64::is_sve_or_sme(word)) {
+                if (analysis.sve_sme_instructions == 0) analysis.first_sve_sme = vaddr;
+                ++analysis.sve_sme_instructions;
+            }
             if (a64::is_mrs_tpidr_el0(word)) {
                 const unsigned reg = a64::mrs_register(word);
                 if (reg == 31) {
@@ -676,6 +680,14 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
             std::to_string(analysis.x18_uses) +
             (analysis.x18_uses == 1 ? " use, first at " : " uses, first at ") +
             hex(analysis.first_x18) + ")");
+    }
+    if (analysis.sve_sme_instructions != 0) {
+        elf.reasons.push_back(
+            "SVE/SME instructions are not supported on the iPhone 11 (A13) (" +
+            std::to_string(analysis.sve_sme_instructions) +
+            (analysis.sve_sme_instructions == 1 ? " instruction, first at "
+                                                : " instructions, first at ") +
+            hex(analysis.first_sve_sme) + ")");
     }
     return analysis;
 }
