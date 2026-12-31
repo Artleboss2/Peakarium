@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">Peakarium overview</title>
+  <desc id="desc">Build-time conversion of an Android arm64 APK into one IPA installed with Sideloadly, then the planned SwiftUI shell and runtime on an iPhone 11.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8590C"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="680" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">Peakarium — overview</text>
+    <text x="48" y="84" font-size="14" fill="#555555">Android arm64 code, native on iPhone. Build-time conversion, no emulator, no JIT.</text>
+
+    <!-- Legend -->
+    <rect x="748" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="769" y="53" font-size="12" fill="#333333">Exists today</text>
+    <rect x="872" y="42" width="13" height="13" fill="#E8590C"/>
+    <text x="893" y="53" font-size="12" fill="#333333">Milestone 1 active</text>
+    <rect x="1030" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="1051" y="53" font-size="12" fill="#333333">Planned</text>
+
+    <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Build time panel -->
+    <rect x="48" y="130" width="500" height="450" rx="16" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="72" y="164" font-size="12.5" font-weight="700" letter-spacing="1.3">BUILD TIME · COMPUTER</text>
+    <text x="524" y="164" font-size="11.5" fill="#666666" text-anchor="end">macOS or Linux</text>
+
+    <rect x="84" y="184" width="428" height="48" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="100" y="204" font-size="14" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">app.apk</text>
+    <text x="100" y="221" font-size="11.5" fill="#555555">Android package · arm64-v8a</text>
+
+    <line x1="298" y1="232" x2="298" y2="250" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="84" y="252" width="428" height="48" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="100" y="272" font-size="14" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium inspect</text>
+    <text x="100" y="289" font-size="11.5" fill="#555555">manifest · ABIs · libraries · assets</text>
+
+    <line x1="298" y1="300" x2="298" y2="318" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="84" y="320" width="428" height="48" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="100" y="340" font-size="14" font-weight="700">plan</text>
+    <text x="100" y="357" font-size="11.5" fill="#555555">launcher · graphics backend · peakarium.json</text>
+
+    <line x1="298" y1="368" x2="298" y2="386" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="84" y="388" width="428" height="48" rx="9" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="100" y="408" font-size="14" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">converter v0</text>
+    <text x="496" y="406" font-size="10" font-weight="700" fill="#E8590C" text-anchor="end" letter-spacing="0.8">M1 · DONE</text>
+    <text x="100" y="425" font-size="11.5" fill="#555555">arm64 ELF → Mach-O dylib containers</text>
+
+    <line x1="298" y1="436" x2="298" y2="454" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="84" y="456" width="428" height="48" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="100" y="476" font-size="14" font-weight="700">stage · package</text>
+    <text x="100" y="493" font-size="11.5" fill="#555555">Frameworks/ · Payload/ · Peakarium-&lt;package&gt;.ipa</text>
+
+    <text x="84" y="552" font-size="11.5" fill="#333333"><tspan font-weight="700">W^X rule:</tspan> guest code only in signed Mach-O dylibs under Frameworks/.</text>
+
+    <!-- IPA transfer -->
+    <line x1="552" y1="350" x2="606" y2="350" stroke="#E8590C" stroke-width="2" marker-end="url(#arrow-orange)"/>
+    <text x="580" y="338" font-size="10.5" font-weight="700" fill="#E8590C" text-anchor="middle" letter-spacing="0.6">IPA</text>
+    <text x="580" y="368" font-size="10" fill="#666666" text-anchor="middle">Sideloadly</text>
+
+    <!-- Run time panel -->
+    <rect x="612" y="130" width="540" height="450" rx="16" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="636" y="164" font-size="12.5" font-weight="700" letter-spacing="1.3">RUN TIME · iPHONE 11 · A13 · iOS 26</text>
+    <text x="1128" y="164" font-size="11.5" fill="#666666" text-anchor="end">planned</text>
+
+    <rect x="636" y="184" width="492" height="48" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="654" y="204" font-size="14" font-weight="700">SwiftUI shell · LaunchState</text>
+    <text x="1110" y="202" font-size="10" font-weight="700" fill="#666666" text-anchor="end" letter-spacing="0.8">TODAY</text>
+    <text x="654" y="221" font-size="11.5" fill="#555555">HomeView · no app / ready / incompatible</text>
+
+    <line x1="882" y1="232" x2="882" y2="248" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="636" y="250" width="492" height="48" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="654" y="270" font-size="14" font-weight="700">Peakarium runtime</text>
+    <text x="654" y="287" font-size="11.5" fill="#555555">loader · syscall layer · guest system · mini-JVM</text>
+
+    <path d="M 882 298 L 882 312 L 753 312 L 753 322" fill="none" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <path d="M 882 312 L 1011 312 L 1011 322" fill="none" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="636" y="324" width="234" height="50" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="650" y="344" font-size="12.5" font-weight="700">Loader + linker</text>
+    <text x="650" y="361" font-size="10.8" fill="#555555">Mach-O dylibs · relocations · TLS</text>
+
+    <rect x="894" y="324" width="234" height="50" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="908" y="344" font-size="12.5" font-weight="700">Linux personality</text>
+    <text x="908" y="361" font-size="10.8" fill="#555555">files · threads · futex · sockets</text>
+
+    <line x1="753" y1="374" x2="753" y2="384" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="1011" y1="374" x2="1011" y2="384" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="636" y="386" width="234" height="50" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="650" y="406" font-size="12.5" font-weight="700">Graphics bridge</text>
+    <text x="650" y="423" font-size="10.8" fill="#555555">ANGLE · MoltenVK → Metal 3</text>
+
+    <rect x="894" y="386" width="234" height="50" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="908" y="406" font-size="12.5" font-weight="700">Audio + input</text>
+    <text x="908" y="423" font-size="10.8" fill="#555555">AVAudioEngine · UIKit touches</text>
+
+    <line x1="882" y1="436" x2="882" y2="454" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="636" y="456" width="492" height="50" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="654" y="476" font-size="13" font-weight="700">Guest world · Frameworks/ + Payload/</text>
+    <text x="654" y="493" font-size="11" fill="#555555">converted dylibs · Bionic · NDK fronts · assets</text>
+
+    <text x="636" y="552" font-size="11.5" fill="#333333">Host stays Darwin · guest stays Android ABI · no Android boot.</text>
+
+    <!-- Bottom statement -->
+    <rect x="48" y="604" width="1104" height="46" rx="9" fill="#0B0B0B"/>
+    <text x="600" y="633" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="1.2">ONE IPA · SIDELOADLY · NO JIT · NO JAILBREAK · NO DEBUGGER · NO CERTIFICATE IMPORT</text>
+  </g>
+</svg>
