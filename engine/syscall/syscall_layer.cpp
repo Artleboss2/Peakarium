@@ -489,6 +489,7 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysFcntl:
         case linux_abi::kSysGetcwd:
         case linux_abi::kSysMemfdCreate:
+        case linux_abi::kSysReadlinkat:
             return impl_->handle_files(number, arguments);
 
         // Process, threads, time, futex and signals.
