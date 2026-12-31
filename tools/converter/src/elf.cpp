@@ -692,6 +692,8 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
                         if (info.cond_branch) {
                             site.kind = SiteKind::X18CondBranch;
                             site.target = target;
+                        } else if (info.pc_relative == a64::X18PcRelative::Literal) {
+                            site.kind = SiteKind::X18Literal;
                         } else {
                             site.kind = a64::gpr_field_has_value(word, info.field_bits, 31)
                                             ? SiteKind::X18Big
