@@ -177,9 +177,9 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   `-EINVAL`, host symlinks return `-ENOSYS`, and other `/proc` entries stay
   missing. Sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets
   over host BSD sockets (`socket`, `bind`, `listen`, `accept`/`accept4`,
-  `connect`, `sendto`, `recvfrom`, `getsockname`, `getpeername`,
-  `setsockopt`, `getsockopt`, `shutdown`, plus `read`/`write` and
-  `O_NONBLOCK` through `fcntl`) and AF_UNIX `socketpair`. The option subset
+  `connect`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg`, `getsockname`,
+  `getpeername`, `setsockopt`, `getsockopt`, `shutdown`, plus `read`/`write`
+  and `O_NONBLOCK` through `fcntl`) and AF_UNIX `socketpair`. The option subset
   is `SO_REUSEADDR`, `SO_TYPE`, `SO_ERROR`, `SO_BROADCAST`,
   `SO_SNDBUF`/`SO_RCVBUF`, `SO_KEEPALIVE`, `SO_LINGER`, `SO_REUSEPORT`,
   `SO_RCVTIMEO`/`SO_SNDTIMEO`, `IP_TOS`/`IP_TTL`, `IPV6_V6ONLY`,
@@ -188,7 +188,19 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   unknown levels return `-EOPNOTSUPP`. Message flags are limited to
   `MSG_OOB`, `MSG_PEEK`, `MSG_DONTROUTE`, `MSG_DONTWAIT`, `MSG_EOR`,
   `MSG_MORE` (send), `MSG_NOSIGNAL`, `MSG_CONFIRM`, `MSG_WAITALL` and
-  `MSG_TRUNC` (receive); other flags return `-EINVAL`. Host SIGPIPE is
+  `MSG_TRUNC` (receive); other flags return `-EINVAL`. `sendmsg`/`recvmsg`
+  read the 56-byte AArch64 `msghdr`, allow up to 1024 iovecs (total capped at
+  0x7ffff000 bytes) and an optional `msg_name` address (AF_INET/AF_INET6;
+  AF_UNIX `sendmsg` `msg_name` destinations return `-ENOSYS`, non-null
+  `msg_name` with `msg_namelen = 0` is treated as no destination, and
+  `recvmsg` reports AF_UNIX source addresses when present), accept the same
+  flags plus `MSG_CMSG_CLOEXEC` on receive (ignored), map output `msg_flags`
+  for `MSG_TRUNC`/`MSG_OOB`/`MSG_EOR`/`MSG_CTRUNC` and write back `recvmsg`
+  `msg_namelen` (preserved when `msg_name` is null) with
+  `msg_controllen = 0`. Ancillary control data is not implemented: `sendmsg`
+  with a non-empty `msg_controllen` returns `-EFAULT` when `msg_control` is
+  null and `-ENOSYS` otherwise, and `recvmsg` ignores its control buffer.
+  Host SIGPIPE is
   suppressed on socket sends while real signal delivery is not implemented,
   so a closed peer returns `-EPIPE` instead of terminating the runtime.
   `mmap` on a socket descriptor returns `-EPERM`. `ppoll` supports up to
@@ -203,9 +215,8 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   without applying it because signal delivery is not implemented. Host
   `revents` are filtered to the requested bits plus `POLLERR`, `POLLHUP` and
   `POLLNVAL`; `POLLRDHUP` is mapped only where the host defines it.
-  `sendmsg` and `recvmsg` are still unsupported
-  and counted, and AF_UNIX pathname bind/connect and AF_UNIX sendto
-  destinations return `-ENOSYS`. Real signal delivery remains counted as
+  AF_UNIX pathname bind/connect and AF_UNIX sendto/sendmsg destinations
+  return `-ENOSYS`. Real signal delivery remains counted as
   unsupported; symlinks are never followed in guest mounts. The socket and
   polling tests run on Linux; Darwin-specific `sockaddr` length fields and
   `SO_NOSIGPIPE` are compile-guarded and not exercised on a Mac or iPhone
