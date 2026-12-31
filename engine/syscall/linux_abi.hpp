@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Linux AArch64 UAPI constants and structures used by the syscall layer.
+//
+// Constants come from the asm-generic UAPI (the AArch64 kernel uses the
+// generic ABI for these numbers and layouts). They are defined explicitly so
+// the same source compiles on Darwin later without Linux headers.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace peakarium::syscall::linux_abi {
+
+// Syscall numbers (AArch64, asm-generic/unistd.h).
+constexpr std::uint64_t kSysGetcwd = 17;
+constexpr std::uint64_t kSysDup = 23;
+constexpr std::uint64_t kSysDup3 = 24;
+constexpr std::uint64_t kSysFcntl = 25;
+constexpr std::uint64_t kSysMkdirat = 34;
+constexpr std::uint64_t kSysUnlinkat = 35;
+constexpr std::uint64_t kSysRenameat = 38;
+constexpr std::uint64_t kSysFaccessat = 48;
+constexpr std::uint64_t kSysOpenat = 56;
+constexpr std::uint64_t kSysClose = 57;
+constexpr std::uint64_t kSysGetdents64 = 61;
+constexpr std::uint64_t kSysLseek = 62;
+constexpr std::uint64_t kSysRead = 63;
+constexpr std::uint64_t kSysWrite = 64;
+constexpr std::uint64_t kSysReadv = 65;
+constexpr std::uint64_t kSysWritev = 66;
+constexpr std::uint64_t kSysPread64 = 67;
+constexpr std::uint64_t kSysPwrite64 = 68;
+constexpr std::uint64_t kSysNewfstatat = 79;
+constexpr std::uint64_t kSysFstat = 80;
+constexpr std::uint64_t kSysSetTidAddress = 96;
+constexpr std::uint64_t kSysFutex = 98;
+constexpr std::uint64_t kSysSetRobustList = 99;
+constexpr std::uint64_t kSysNanosleep = 101;
+constexpr std::uint64_t kSysClockGettime = 113;
+constexpr std::uint64_t kSysClockGetres = 114;
+constexpr std::uint64_t kSysClockNanosleep = 115;
+constexpr std::uint64_t kSysSchedGetaffinity = 123;
+constexpr std::uint64_t kSysSchedYield = 124;
+constexpr std::uint64_t kSysRtSigaction = 134;
+constexpr std::uint64_t kSysRtSigprocmask = 135;
+constexpr std::uint64_t kSysUname = 160;
+constexpr std::uint64_t kSysPrctl = 167;
+constexpr std::uint64_t kSysGettimeofday = 169;
+constexpr std::uint64_t kSysGetpid = 172;
+constexpr std::uint64_t kSysGetppid = 173;
+constexpr std::uint64_t kSysGettid = 178;
+constexpr std::uint64_t kSysBrk = 214;
+constexpr std::uint64_t kSysMunmap = 215;
+constexpr std::uint64_t kSysMmap = 222;
+constexpr std::uint64_t kSysMprotect = 226;
+constexpr std::uint64_t kSysRenameat2 = 276;
+constexpr std::uint64_t kSysGetrandom = 278;
+constexpr std::uint64_t kSysMemfdCreate = 279;
+constexpr std::uint64_t kSysFaccessat2 = 439;
+
+// errno values (asm-generic/errno-base.h and asm-generic/errno.h).
+constexpr std::int64_t kEperm = 1;
+constexpr std::int64_t kEnoent = 2;
+constexpr std::int64_t kEsrch = 3;
+constexpr std::int64_t kEintr = 4;
+constexpr std::int64_t kEio = 5;
+constexpr std::int64_t kEnxio = 6;
+constexpr std::int64_t kEbadf = 9;
+constexpr std::int64_t kEagain = 11;
+constexpr std::int64_t kEnomem = 12;
+constexpr std::int64_t kEacces = 13;
+constexpr std::int64_t kEfault = 14;
+constexpr std::int64_t kEbusy = 16;
+constexpr std::int64_t kEexist = 17;
+constexpr std::int64_t kExdev = 18;
+constexpr std::int64_t kEnodev = 19;
+constexpr std::int64_t kEnotdir = 20;
+constexpr std::int64_t kEisdir = 21;
+constexpr std::int64_t kEinval = 22;
+constexpr std::int64_t kEnfile = 23;
+constexpr std::int64_t kEmfile = 24;
+constexpr std::int64_t kEnotty = 25;
+constexpr std::int64_t kEfbig = 27;
+constexpr std::int64_t kEnospc = 28;
+constexpr std::int64_t kEspipe = 29;
+constexpr std::int64_t kErofs = 30;
+constexpr std::int64_t kEmlink = 31;
+constexpr std::int64_t kEpipe = 32;
+constexpr std::int64_t kErange = 34;
+constexpr std::int64_t kEnametoolong = 36;
+constexpr std::int64_t kEnosys = 38;
+constexpr std::int64_t kEnotempty = 39;
+constexpr std::int64_t kEloop = 40;
+constexpr std::int64_t kEoverflow = 75;
+constexpr std::int64_t kEnotsock = 88;
+constexpr std::int64_t kEopnotsupp = 95;
+constexpr std::int64_t kEafnosupport = 97;
+constexpr std::int64_t kEaddrinuse = 98;
+constexpr std::int64_t kEtimeout = 110;
+constexpr std::int64_t kEconnrefused = 111;
+constexpr std::int64_t kEinprogress = 115;
+constexpr std::int64_t kEcanceled = 125;
+
+// openat / fcntl flags.
+constexpr std::int32_t kAtFdcwd = -100;
+constexpr std::uint64_t kAtSymlinkNofollow = 0x100;
+constexpr std::uint64_t kAtEaccess = 0x200;
+constexpr std::uint64_t kAtRemovedir = 0x200;
+constexpr std::uint64_t kAtNoAutomount = 0x800;
+constexpr std::uint64_t kAtEmptyPath = 0x1000;
+
+constexpr std::uint64_t kORdonly = 00000000;
+constexpr std::uint64_t kOWronly = 00000001;
+constexpr std::uint64_t kORdwr = 00000002;
+constexpr std::uint64_t kOAccmode = 00000003;
+constexpr std::uint64_t kOCreat = 00000100;
+constexpr std::uint64_t kOExcl = 00000200;
+constexpr std::uint64_t kONoctty = 00000400;
+constexpr std::uint64_t kOTrunc = 00001000;
+constexpr std::uint64_t kOAppend = 00002000;
+constexpr std::uint64_t kONonblock = 00004000;
+constexpr std::uint64_t kODsync = 00010000;
+constexpr std::uint64_t kOLargefile = 00100000;
+constexpr std::uint64_t kODirectory = 00200000;
+constexpr std::uint64_t kONofollow = 00400000;
+constexpr std::uint64_t kOCloexec = 02000000;
+constexpr std::uint64_t kOSync = 04010000;
+constexpr std::uint64_t kOPath = 010000000;
+constexpr std::uint64_t kOTmpfile = 020200000;
+
+constexpr std::int32_t kFDupfd = 0;
+constexpr std::int32_t kFGetfd = 1;
+constexpr std::int32_t kFSetfd = 2;
+constexpr std::int32_t kFGetfl = 3;
+constexpr std::int32_t kFSetfl = 4;
+constexpr std::int32_t kFDupfdCloexec = 1030;
+constexpr std::uint64_t kFdCloexec = 1;
+
+// faccessat mode bits and Linux values.
+constexpr std::uint64_t kFRdonly = 0;
+constexpr std::uint64_t kFWronly = 1;
+constexpr std::uint64_t kFRdwr = 2;
+constexpr std::uint64_t kFok = 0;
+constexpr std::uint64_t kRok = 4;
+constexpr std::uint64_t kWok = 2;
+constexpr std::uint64_t kXok = 1;
+
+// renameat2 flags.
+constexpr std::uint64_t kRenameNoreplace = 1;
+constexpr std::uint64_t kRenameExchange = 2;
+constexpr std::uint64_t kRenameWhiteout = 4;
+
+// mmap / mprotect. Linux mman constants; host MAP_* values differ on Darwin,
+// so these are never passed to host mmap directly.
+constexpr std::uint64_t kProtNone = 0x0;
+constexpr std::uint64_t kProtRead = 0x1;
+constexpr std::uint64_t kProtWrite = 0x2;
+constexpr std::uint64_t kProtExec = 0x4;
+constexpr std::uint64_t kProtSem = 0x8;
+constexpr std::uint64_t kProtGrowsdown = 0x01000000;
+constexpr std::uint64_t kProtGrowsup = 0x02000000;
+
+constexpr std::uint64_t kMapShared = 0x01;
+constexpr std::uint64_t kMapPrivate = 0x02;
+constexpr std::uint64_t kMapFixed = 0x10;
+constexpr std::uint64_t kMapAnonymous = 0x20;
+constexpr std::uint64_t kMapPopulate = 0x008000;
+constexpr std::uint64_t kMapNonblock = 0x010000;
+constexpr std::uint64_t kMapStack = 0x020000;
+constexpr std::uint64_t kMapHugeTLB = 0x040000;
+constexpr std::uint64_t kMapLocked = 0x2000;
+constexpr std::uint64_t kMapNoreserve = 0x4000;
+constexpr std::uint64_t kMapFixedNoreplace = 0x100000;
+
+// clocks and time.
+constexpr std::int32_t kClockRealtime = 0;
+constexpr std::int32_t kClockMonotonic = 1;
+constexpr std::int32_t kClockProcessCputime = 2;
+constexpr std::int32_t kClockThreadCputime = 3;
+constexpr std::int32_t kClockMonotonicRaw = 4;
+constexpr std::int32_t kClockBoottime = 7;
+constexpr std::uint64_t kTimerAbstime = 1;
+
+// futex.
+constexpr std::uint32_t kFutexWait = 0;
+constexpr std::uint32_t kFutexWake = 1;
+constexpr std::uint32_t kFutexWaitBitset = 9;
+constexpr std::uint32_t kFutexWakeBitset = 10;
+constexpr std::uint32_t kFutexPrivateFlag = 128;
+constexpr std::uint32_t kFutexClockRealtime = 256;
+constexpr std::uint32_t kFutexCmdMask = ~(kFutexPrivateFlag | kFutexClockRealtime);
+constexpr std::uint32_t kFutexBitsetMatchAny = 0xffffffffU;
+
+// signals. AArch64 guest sigaction is the 32-byte asm-generic layout with
+// SA_RESTORER defined: handler, flags, restorer, mask.
+constexpr std::uint64_t kSaNocldstop = 0x00000001;
+constexpr std::uint64_t kSaNocldwait = 0x00000002;
+constexpr std::uint64_t kSaSiginfo = 0x00000004;
+constexpr std::uint64_t kSaOnstack = 0x08000000;
+constexpr std::uint64_t kSaRestart = 0x10000000;
+constexpr std::uint64_t kSaRestorer = 0x04000000;
+constexpr std::uint64_t kSaNodefer = 0x40000000;
+constexpr std::uint64_t kSaResethand = 0x80000000;
+constexpr std::uint64_t kSigDfl = 0;
+constexpr std::uint64_t kSigIgn = 1;
+constexpr std::int32_t kSigBlock = 0;
+constexpr std::int32_t kSigUnblock = 1;
+constexpr std::int32_t kSigSetmask = 2;
+constexpr std::uint64_t kSigkill = 9;
+constexpr std::uint64_t kSigstop = 19;
+constexpr std::uint64_t kNsig = 64;
+
+// prctl.
+constexpr std::int32_t kPrSetName = 15;
+constexpr std::int32_t kPrGetName = 16;
+
+// getrandom.
+constexpr std::uint64_t kGrndNonblock = 0x1;
+
+struct LinuxTimespec {
+    std::int64_t tv_sec;
+    std::int64_t tv_nsec;
+};
+static_assert(sizeof(LinuxTimespec) == 16);
+
+struct LinuxTimeval {
+    std::int64_t tv_sec;
+    std::int64_t tv_usec;
+};
+static_assert(sizeof(LinuxTimeval) == 16);
+
+struct LinuxTimezone {
+    std::int32_t tz_minuteswest;
+    std::int32_t tz_dsttime;
+};
+static_assert(sizeof(LinuxTimezone) == 8);
+
+struct LinuxIovec {
+    std::uint64_t iov_base;
+    std::uint64_t iov_len;
+};
+static_assert(sizeof(LinuxIovec) == 16);
+
+// asm-generic 64-bit struct stat (AArch64). 128 bytes.
+struct LinuxStat {
+    std::uint64_t st_dev;
+    std::uint64_t st_ino;
+    std::uint32_t st_mode;
+    std::uint32_t st_nlink;
+    std::uint32_t st_uid;
+    std::uint32_t st_gid;
+    std::uint64_t st_rdev;
+    std::uint64_t st_pad1;
+    std::int64_t st_size;
+    std::int32_t st_blksize;
+    std::int32_t st_pad2;
+    std::int64_t st_blocks;
+    std::int64_t st_atime_sec;
+    std::uint64_t st_atime_nsec;
+    std::int64_t st_mtime_sec;
+    std::uint64_t st_mtime_nsec;
+    std::int64_t st_ctime_sec;
+    std::uint64_t st_ctime_nsec;
+    std::uint32_t st_unused4;
+    std::uint32_t st_unused5;
+};
+static_assert(sizeof(LinuxStat) == 128);
+static_assert(offsetof(LinuxStat, st_mode) == 16);
+static_assert(offsetof(LinuxStat, st_size) == 48);
+static_assert(offsetof(LinuxStat, st_blocks) == 64);
+static_assert(offsetof(LinuxStat, st_atime_sec) == 72);
+
+// struct linux_dirent64 header; d_name follows at offset 19. Record length is
+// aligned to 8 bytes and covers the NUL-terminated name.
+struct LinuxDirent64Header {
+    std::uint64_t d_ino;
+    std::int64_t d_off;
+    std::uint16_t d_reclen;
+    std::uint8_t d_type;
+    char d_name;
+};
+static_assert(offsetof(LinuxDirent64Header, d_off) == 8);
+static_assert(offsetof(LinuxDirent64Header, d_reclen) == 16);
+static_assert(offsetof(LinuxDirent64Header, d_type) == 18);
+static_assert(offsetof(LinuxDirent64Header, d_name) == 19);
+
+constexpr std::uint8_t kDtUnknown = 0;
+constexpr std::uint8_t kDtDir = 4;
+constexpr std::uint8_t kDtReg = 8;
+constexpr std::uint8_t kDtLnk = 10;
+
+// uname(2) structure, 6 x 65 bytes = 390 bytes.
+struct LinuxUtsname {
+    char sysname[65];
+    char nodename[65];
+    char release[65];
+    char version[65];
+    char machine[65];
+    char domainname[65];
+};
+static_assert(sizeof(LinuxUtsname) == 390);
+
+// AArch64 kernel struct sigaction (asm-generic/signal.h with SA_RESTORER).
+struct LinuxSigaction {
+    std::uint64_t sa_handler;
+    std::uint64_t sa_flags;
+    std::uint64_t sa_restorer;
+    std::uint64_t sa_mask;
+};
+static_assert(sizeof(LinuxSigaction) == 32);
+static_assert(offsetof(LinuxSigaction, sa_flags) == 8);
+static_assert(offsetof(LinuxSigaction, sa_restorer) == 16);
+static_assert(offsetof(LinuxSigaction, sa_mask) == 24);
+
+// File mode type bits (asm-generic/stat.h / Linux).
+constexpr std::uint32_t kSIfmt = 0170000;
+constexpr std::uint32_t kSIfdir = 0040000;
+constexpr std::uint32_t kSIfchr = 0020000;
+constexpr std::uint32_t kSIfreg = 0100000;
+constexpr std::uint32_t kSIfLnk = 0120000;
+constexpr std::uint32_t kSIfifo = 0010000;
+constexpr std::uint32_t kSIfsock = 0140000;
+
+constexpr std::size_t kPathMax = 4096;
+constexpr std::uint64_t kUioMaxIov = 1024;
+
+}  // namespace peakarium::syscall::linux_abi
