@@ -57,9 +57,19 @@ struct SyscallConfig {
 ///   sendto/recvfrom accept MSG_OOB, MSG_PEEK, MSG_DONTROUTE, MSG_DONTWAIT,
 ///   MSG_EOR, MSG_MORE (send), MSG_NOSIGNAL, MSG_CONFIRM, MSG_WAITALL and
 ///   MSG_TRUNC (receive); other flags return -EINVAL. mmap on a socket fd
-///   returns -EPERM. sendmsg, recvmsg and poll/select are not routed and are
-///   counted as unsupported; AF_UNIX pathname bind/connect and AF_UNIX sendto
-///   destinations return -ENOSYS directly;
+///   returns -EPERM. ppoll supports up to 1048576 pollfd entries: socket and
+///   host-file descriptors wait on host poll(2), directory snapshots and
+///   memfd report only requested read/write readiness bits (POLLIN,
+///   POLLRDNORM, POLLOUT, POLLWRNORM), while POLLPRI and band bits wait for
+///   the timeout; negative fds are ignored and invalid fds return POLLNVAL;
+///   pselect6 supports up to 1024 descriptors with read, write and except
+///   fd_sets and returns -EBADF for a descriptor not in the table. Both use
+///   millisecond timeout rounding and validate a non-null signal mask argument
+///   (8-byte sigset) but do not apply it because signal delivery is not
+///   implemented; POLLRDHUP is mapped only where the host defines it; sendmsg
+///   and recvmsg are not routed and are counted as unsupported; AF_UNIX
+///   pathname bind/connect and AF_UNIX sendto destinations return -ENOSYS
+///   directly;
 /// - real signal delivery is not implemented and returns -ENOSYS (counted
 ///   when it reaches the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
