@@ -14,6 +14,7 @@ from pathlib import Path
 from peakarium.apk import ApkError, inspect_apk
 from peakarium.axml import AxmlError, parse_axml
 from peakarium.cli import main
+from tests.arsc_fixture import TYPE_STRING, TypeChunk, build_arsc
 from tests.axml_fixture import build_manifest
 
 
@@ -22,6 +23,7 @@ def make_apk(
     *,
     abis: tuple[str, ...] = ("arm64-v8a", "armeabi-v7a"),
     manifest: bytes | None = None,
+    resources: bytes | None = None,
     name: str = "probe.apk",
 ) -> Path:
     path = directory / name
@@ -33,6 +35,8 @@ def make_apk(
             )
         for abi in abis:
             archive.writestr(f"lib/{abi}/libmain.so", b"\x7fELF" + b"\x00" * 120)
+        if resources is not None:
+            archive.writestr("resources.arsc", resources)
         archive.writestr("assets/level.bin", b"level")
     return path
 
@@ -127,6 +131,45 @@ class InspectTests(unittest.TestCase):
             make_apk(self.directory, manifest=build_manifest(label=label))
         )
         self.assertEqual(report.label, label)
+
+    def test_label_resource_is_resolved_from_arsc(self) -> None:
+        resources = build_arsc(
+            ["Probe App"],
+            [TypeChunk(type_id=1, entries={1: (TYPE_STRING, 0)})],
+        )
+        report = inspect_apk(
+            make_apk(
+                self.directory,
+                manifest=build_manifest(label=0x7F010001),
+                resources=resources,
+            )
+        )
+        self.assertEqual(report.label, "Probe App")
+        self.assertEqual(report.label_reference, 0x7F010001)
+        self.assertEqual(report.to_dict()["label_reference"], 0x7F010001)
+
+    def test_label_resource_without_arsc_stays_unresolved(self) -> None:
+        report = inspect_apk(
+            make_apk(self.directory, manifest=build_manifest(label=0x7F010001))
+        )
+        self.assertIsNone(report.label)
+        self.assertEqual(report.label_reference, 0x7F010001)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = main(["inspect", report.path])
+        self.assertEqual(status, 0)
+        self.assertIn("unresolved resource @0x7f010001", output.getvalue())
+
+    def test_malformed_arsc_leaves_label_unresolved(self) -> None:
+        report = inspect_apk(
+            make_apk(
+                self.directory,
+                manifest=build_manifest(label=0x7F010001),
+                resources=b"not a resource table",
+            )
+        )
+        self.assertIsNone(report.label)
+        self.assertEqual(report.label_reference, 0x7F010001)
 
     def test_32_bit_only_apk_has_no_arm64_code(self) -> None:
         report = inspect_apk(make_apk(self.directory, abis=("armeabi-v7a",)))
