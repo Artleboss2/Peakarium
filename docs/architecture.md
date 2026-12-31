@@ -153,15 +153,22 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   `dlsym` and image iteration are exposed; guest init functions and
   IRELATIVE resolvers are not executed by the core. APS2 packed relocations
   are detected and refused explicitly (planned next).
-- **Syscall layer v0** implements the Linux AArch64 syscall ABI: anonymous
-  memory (`mmap`, `munmap`, `mprotect`, `brk`) with `PROT_EXEC` always
-  refused, virtual mounts (`/data/data/<package>` writable, `/system`
+- **Syscall layer v0** implements the Linux AArch64 syscall ABI: memory
+  (`mmap`, `munmap`, `mprotect`, `mremap`, `brk`) with `PROT_EXEC` always
+  refused. `mmap` handles anonymous mappings, maps host files directly
+  (`MAP_PRIVATE`/`MAP_SHARED`, page-aligned offsets) and serves memfd as a
+  private snapshot; shared memfd mappings, `MAP_FIXED`, `MAP_FIXED_NOREPLACE`
+  and `MAP_HUGETLB` return `-ENOSYS` directly. `mremap` grows private
+  anonymous mappings with `MREMAP_MAYMOVE` and shrinks them in place;
+  shared/file-backed mappings,
+  `MREMAP_FIXED` and `MREMAP_DONTUNMAP` return `-ENOSYS` directly. The layer
+  also provides virtual mounts (`/data/data/<package>` writable, `/system`
   read-only) with descriptor and file syscalls, `memfd_create`, clocks,
   futexes, `getrandom`, process ids, `prctl` thread name, minimal signal
-  mask/action state, and diagnostics for unsupported numbers. File-backed
-  `mmap` returns `-ENOSYS` directly; sockets, `mremap`, `readlinkat`, and
-  real signal delivery return `-ENOSYS` through the unsupported dispatcher and
-  are counted; symlinks are never followed in guest mounts.
+  mask/action state, and diagnostics for unsupported numbers. Sockets,
+  `readlinkat`, and real signal delivery return `-ENOSYS` through the
+  unsupported dispatcher and are counted; symlinks are never followed in
+  guest mounts.
 
 ### Library conversion (build time)
 
