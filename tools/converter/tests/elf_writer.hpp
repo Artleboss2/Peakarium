@@ -20,6 +20,7 @@ struct ElfSpec {
     std::vector<TestSymbol> symbols;
     bool include_symtab = true;
     std::vector<uint64_t> text_relocations;
+    bool include_textrel_dynamic = false;
     bool include_eh_frame = false;
     std::vector<uint8_t> eh_frame;
     uint64_t text_vaddr = 0x1000;
@@ -48,6 +49,7 @@ inline std::vector<uint8_t> build_test_elf(const ElfSpec& spec) {
     const uint32_t name_symtab = add_name(".symtab");
     const uint32_t name_strtab = add_name(".strtab");
     const uint32_t name_rela = add_name(".rela.dyn");
+    const uint32_t name_dynamic = add_name(".dynamic");
     const uint32_t name_eh = add_name(".eh_frame");
     const uint32_t name_shstr = add_name(".shstrtab");
 
@@ -90,15 +92,25 @@ inline std::vector<uint8_t> build_test_elf(const ElfSpec& spec) {
         put64(rela, i * 24 + 8, 0x0000000000000401ULL);  // arbitrary R_AARCH64_GLOB_DAT-ish
     }
 
+    std::vector<uint8_t> dynamic;
+    if (spec.include_textrel_dynamic) {
+        dynamic.assign(32, 0);
+        put64(dynamic, 0, 22);   // DT_TEXTREL
+        put64(dynamic, 8, 0);
+        put64(dynamic, 16, 0);   // DT_NULL
+        put64(dynamic, 24, 0);
+    }
+
     // Section indices.
     const uint32_t idx_text = 1;
     uint32_t next_index = 2;
-    uint32_t idx_symtab = 0, idx_strtab = 0, idx_rela = 0, idx_eh = 0;
+    uint32_t idx_symtab = 0, idx_strtab = 0, idx_rela = 0, idx_dynamic = 0, idx_eh = 0;
     if (spec.include_symtab) {
         idx_symtab = next_index++;
         idx_strtab = next_index++;
     }
     if (!spec.text_relocations.empty()) idx_rela = next_index++;
+    if (spec.include_textrel_dynamic) idx_dynamic = next_index++;
     if (spec.include_eh_frame) idx_eh = next_index++;
     const uint32_t idx_shstr = next_index++;
     const uint32_t shnum = next_index;
@@ -120,6 +132,12 @@ inline std::vector<uint8_t> build_test_elf(const ElfSpec& spec) {
     if (!spec.text_relocations.empty()) {
         rela_off = cursor;
         cursor += rela.size();
+    }
+    size_t dynamic_off = 0;
+    if (spec.include_textrel_dynamic) {
+        dynamic_off = cursor;
+        cursor += dynamic.size();
+        cursor = (cursor + 7) & ~size_t(7);
     }
     size_t eh_off = 0;
     if (spec.include_eh_frame) {
@@ -175,6 +193,9 @@ inline std::vector<uint8_t> build_test_elf(const ElfSpec& spec) {
     if (!spec.text_relocations.empty()) {
         std::copy(rela.begin(), rela.end(), elf.begin() + static_cast<long>(rela_off));
     }
+    if (spec.include_textrel_dynamic) {
+        std::copy(dynamic.begin(), dynamic.end(), elf.begin() + static_cast<long>(dynamic_off));
+    }
     if (spec.include_eh_frame) {
         std::copy(spec.eh_frame.begin(), spec.eh_frame.end(),
                   elf.begin() + static_cast<long>(eh_off));
@@ -204,6 +225,9 @@ inline std::vector<uint8_t> build_test_elf(const ElfSpec& spec) {
     }
     if (!spec.text_relocations.empty()) {
         write_section(idx_rela, name_rela, 4, 0, 0, rela_off, rela.size(), 0, 24);
+    }
+    if (spec.include_textrel_dynamic) {
+        write_section(idx_dynamic, name_dynamic, 6, 0, 0, dynamic_off, dynamic.size(), 0, 16);
     }
     if (spec.include_eh_frame) {
         write_section(idx_eh, name_eh, 1, 0, 0, eh_off, spec.eh_frame.size(), 0, 0);
