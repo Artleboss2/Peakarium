@@ -245,10 +245,13 @@ def build_apk(
     if not facts.package:
         raise BuildError(f"{apk}: package name is missing from AndroidManifest.xml")
     if not facts.label:
-        raise BuildError(
-            f"{apk}: application label is missing or is a resource reference; "
-            "resources.arsc resolution is not implemented yet"
-        )
+        if facts.label_reference is not None:
+            raise BuildError(
+                f"{apk}: application label resource "
+                f"@{facts.label_reference:#010x} cannot be resolved from "
+                "resources.arsc (missing, malformed or not a string)"
+            )
+        raise BuildError(f"{apk}: application label is missing or empty")
     if not facts.has_arm64_code:
         raise BuildError(f"{apk}: incompatible - no arm64-v8a library")
     libraries = list(facts.arm64_libraries)
