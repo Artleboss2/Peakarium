@@ -35,9 +35,11 @@ tools/converter/build/peakarium-converter convert path/to/libfoo.so -o out.dylib
 tools/converter/build/peakarium-converter check path/to/libfoo.so --json
 ```
 
-`check` prints the analysis report. `convert` also writes the container. Exit
-code 0 means no refusal; 2 means refused or invalid input (the report lists
-every reason at once); 64 means bad usage.
+`check` prints the analysis report and runs the same container layout
+preflight as `convert`. `convert` also writes the container. Exit code 0
+means convertible; 2 means refused, invalid input or a layout error (the report
+lists every reason and any build error; JSON includes an `error` field even
+when conversion fails); 64 means bad usage.
 
 ## What v0 rewrites
 
@@ -72,19 +74,24 @@ entries (merged). Inside them:
   - conditional branch (`cbz`/`cbnz`/`tbz`/`tbnz`) with `x18`: loads the guest
     `x18`, runs the same conditional branch against the value scratch with a
     local taken stub, and each path restores the scratch registers before
-    branching to the guest target or back after the site.
+    branching to the guest target or back after the site;
+  - `adr`/`adrp` with `x18` destination: a 9-instruction island builds the
+    same target with `adrp` plus `add` into the value scratch and stores it to
+    the guest `x18` slot (the target is rebuilt, not limited by the original
+    ±1 MiB immediate);
+  - `ldr` literal with `x18` destination: a 14-instruction (56-byte) island
+    loads the guest `x18`, builds the literal target with `adrp` plus `add`,
+    performs the matching `ldr`/`ldr w`/`ldrsw` through the block scratch as
+    base, and stores the loaded value to the guest `x18` slot.
 
-For `adr`, `adrp` and `ldr` literal instructions that name `x18`, the
-PC-relative immediate is adjusted so the rewritten instruction, now running
-from the island, reaches the same target; if the target no longer fits the
-immediate field, conversion fails with an error. Scratch registers are picked
-deterministically from `x16, x17, x15, ..., x0`, skipping `x18` and every GPR
-field value of the instruction.
+Scratch registers are picked deterministically from `x16, x17, x15, ..., x0`,
+skipping `x18` and every GPR field value of the instruction.
 
 Each site is replaced in place by a branch to an island; the island branches
 back to the instruction after the site (or to the guest target for a rewritten
-conditional branch). Nothing else moves, so PC-relative references in the
-function stay valid.
+conditional branch). Nothing else in the function moves, so other PC-relative
+references stay valid; PC-relative `x18` sites rebuild their target inside the
+island.
 
 ## What v0 refuses
 
@@ -102,28 +109,30 @@ function stay valid.
   category: control-flow branch instructions (`br`/`blr`/`ret`/`braa`... and
   compare-and-branch register forms), instructions with implicit register
   pairs or lists (`casp`, `rcwcasp`, `st64b`/`ld64b`/`st64bv`/`st64bv0` whose
-  eight-register block covers `x18`), and `TPIDRRO_EL0` accesses through
-  `x18`;
+  eight-register block covers `x18`, `sysp`/`mrrs`/`msrr` pairs covering
+  `x18`), and `TPIDRRO_EL0` accesses through `x18`;
 - SVE/SME instruction words, with the count and the address of the first one
   (the iPhone 11 A13 does not implement SVE/SME);
-- a site, island or syscall slot out of branch range (±128 MiB);
+- a site, island or syscall slot out of branch range (±128 MiB), or a
+  PC-relative target that cannot be reached by `adrp` (the container is
+  capped at 2 GiB, so this is only a safety check);
 - a conditional `x18` branch target outside executable guest memory or out of
-  branch range, or a PC-relative `x18` instruction whose target no longer fits
-  its immediate field from the island.
+  branch range.
 
 ## Not in v0 yet
 
-- `x18` uses in control-flow branch instructions, implicit pair/list
-  instructions and `TPIDRRO_EL0` accesses are refused. SVE and SME encodings
-  are not decoded; any SVE/SME instruction is refused instead (the iPhone 11
-  A13 does not implement them), which also stops SVE/SME code that uses `x18`.
-  Instructions with fixed fields that hold 18 are not uses; non-canonical
-  encodings may still be refused.
+- `x18` uses in control-flow branch instructions, implicit pair/list/system
+  pair instructions and `TPIDRRO_EL0` accesses are refused. SVE and SME
+  encodings are not decoded; any SVE/SME instruction is refused instead (the
+  iPhone 11 A13 does not implement them), which also stops SVE/SME code that
+  uses `x18`. Instructions with fixed fields that hold 18 are not uses;
+  non-canonical encodings may still be refused.
 - Exact instruction/data separation inside a function: ranges are scanned word
-  by word, so literal pools or inline data inside a function range that happen
-  to decode as a rewritten instruction would be rewritten, and a data word
-  that decodes as an `x18` use or an SVE/SME instruction would be refused
-  (false refusal, never a false conversion).
+  by word, so a literal pool or inline data inside a function range that
+  happens to decode as a rewritten instruction (x18, TP or `svc`) is rewritten
+  too, and a data word that decodes as a refused x18 or SVE/SME form causes a
+  false refusal. Until data separation exists, only scan functions that do not
+  contain embedded literal pools or data.
 - Applying guest relocations; the loader owns them and touches data only.
 - The loader, the per-thread block setup (TSD slot 6), and the syscall helper
   that fills the syscall slot at run time.
