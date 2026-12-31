@@ -17,6 +17,9 @@ constexpr std::uint64_t kSysGetcwd = 17;
 constexpr std::uint64_t kSysDup = 23;
 constexpr std::uint64_t kSysDup3 = 24;
 constexpr std::uint64_t kSysFcntl = 25;
+constexpr std::uint64_t kSysEpollCreate1 = 20;
+constexpr std::uint64_t kSysEpollCtl = 21;
+constexpr std::uint64_t kSysEpollPwait = 22;
 constexpr std::uint64_t kSysPselect6 = 72;
 constexpr std::uint64_t kSysPpoll = 73;
 constexpr std::uint64_t kSysMkdirat = 34;
@@ -187,6 +190,8 @@ constexpr int kTcpKeepcnt = 6;
 constexpr std::uint32_t kMsgOob = 0x1;
 constexpr std::uint32_t kMsgPeek = 0x2;
 constexpr std::uint32_t kMsgDontroute = 0x4;
+constexpr std::uint32_t kMsgCtrunc = 0x8;
+constexpr std::uint32_t kMsgCmsgCloexec = 0x40000000;
 constexpr std::uint32_t kMsgTrunc = 0x20;
 constexpr std::uint32_t kMsgDontwait = 0x40;
 constexpr std::uint32_t kMsgEor = 0x80;
@@ -362,6 +367,26 @@ struct LinuxPollfd {
 static_assert(sizeof(LinuxPollfd) == 8);
 static_assert(offsetof(LinuxPollfd, events) == 4);
 static_assert(offsetof(LinuxPollfd, revents) == 6);
+
+// AArch64 Linux struct msghdr (user_msghdr), 56 bytes.
+struct LinuxMsghdr {
+    std::uint64_t msg_name;
+    std::uint32_t msg_namelen;
+    std::uint32_t reserved0;
+    std::uint64_t msg_iov;
+    std::uint64_t msg_iovlen;
+    std::uint64_t msg_control;
+    std::uint64_t msg_controllen;
+    std::int32_t msg_flags;
+    std::uint32_t reserved1;
+};
+static_assert(sizeof(LinuxMsghdr) == 56);
+static_assert(offsetof(LinuxMsghdr, msg_namelen) == 8);
+static_assert(offsetof(LinuxMsghdr, msg_iov) == 16);
+static_assert(offsetof(LinuxMsghdr, msg_iovlen) == 24);
+static_assert(offsetof(LinuxMsghdr, msg_control) == 32);
+static_assert(offsetof(LinuxMsghdr, msg_controllen) == 40);
+static_assert(offsetof(LinuxMsghdr, msg_flags) == 48);
 
 // asm-generic 64-bit struct stat (AArch64). 128 bytes.
 struct LinuxStat {
