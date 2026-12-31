@@ -55,7 +55,10 @@ packages an unsigned IPA against a prebuilt xtool app bundle; the loader v0
 core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
 (`engine/syscall`, C++20, tests) cover container parsing, symbol/version
 linking, AArch64 relocations, anonymous memory, virtual files, futexes,
-clocks and minimal signal state. Still missing: the completed signing gate
+clocks and minimal signal state. `peakarium build` also resolves the
+application label from `resources.arsc`, and a local `peakarium desk` page
+provides an APK upload button that runs the same one-shot build on the
+computer. Still missing: the completed signing gate
 check, iOS integration of the loader and syscall cores (dyld mapping, TSD
 slot 6, syscall helper, runtime start), guest system v0, and the probe app
 pipeline.
@@ -83,9 +86,10 @@ Work:
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
 5. `peakarium build`: convert, stage, package the probe IPA. The build-time
-   APK pipeline exists (`peakarium build <apk>` writes an unsigned IPA with
-   converted libraries, assets and `peakarium.json`); the probe app itself
-   (triangle, tone, touch) and its runtime wiring are still to do.
+   APK pipeline exists (`peakarium build <apk>` and the local `peakarium desk`
+   upload page write an unsigned IPA with converted libraries, assets and
+   `peakarium.json`); the probe app itself (triangle, tone, touch) and its
+   runtime wiring are still to do.
 
 Checks on the iPhone 11:
 
@@ -110,8 +114,8 @@ Work:
 - OpenGL ES through ANGLE and/or Vulkan through MoltenVK, chosen per app;
 - audio through AAudio/OpenSL ES and `AVAudioEngine`;
 - assets through `AAssetManager`; file storage mapping;
-- build tool resolves label and icon from `resources.arsc`; split APK support
-  if the target needs it.
+- build tool resolves the icon from `resources.arsc` (application label
+  resolution exists); split APK support if the target needs it.
 
 Checks: the sample starts, draws, accepts touch, plays sound at 60 fps for
 10 minutes on the iPhone 11.
