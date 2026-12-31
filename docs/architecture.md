@@ -127,9 +127,12 @@ ranges that `.eh_frame` marks as functions:
   or rewritten in converter v0; the probe is built without x18.
 - **Page size**: libraries aligned for 4 KiB pages are shifted as a whole for
   16 KiB pages (guest address `V` sits at container address `V + 0x4000`).
-- **Refused**: text relocations, `svc` with a non-zero immediate, missing or
-  malformed function metadata, overlapping segments, branches out of reach,
-  and any input with no safe rewrite. The report lists every reason at once.
+- **Refused**: text relocations, `svc` with a non-zero immediate,
+  writable-and-executable segments, missing or malformed function metadata,
+  overlapping segments, and branches out of reach. The report lists every
+  reason at once. Instructions that v0 does not analyze yet (`x18` uses) are a
+  known limit: v0 converts such code without reporting it, so Probe code is
+  built without `x18` until the `x18` pass lands.
 
 Each rewritten site is replaced in place and branches back to the next
 instruction, so other PC-relative references stay valid. The islands live in
