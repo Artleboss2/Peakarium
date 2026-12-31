@@ -425,6 +425,280 @@ void test_invalid_inputs_refused() {
            "ET_EXEC file is refused");
 }
 
+struct X18Case {
+    uint32_t word;
+    bool uses;
+    const char* instruction;
+};
+
+void test_x18_decoder() {
+    // Encodings checked against GNU binutils 2.42 (aarch64-linux-gnu-as and
+    // objdump). Words whose fixed (should-be-one) fields hold 18 are not uses:
+    // STLRB 0x0892ec2c, STXR 0xc8054820, LDXR 0xc8527c20, LDXP 0xc8720440 and
+    // SMULH 0x9b4e4856. SVE and SME encodings are not decoded.
+    const X18Case cases[] = {
+        // Data Processing -- Immediate.
+        {0x10000012, true, "adr x18, #0"},
+        {0x90000012, true, "adrp x18, #0"},
+        {0x91000412, true, "add x18, x0, #1"},
+        {0x91000640, true, "add x0, x18, #1"},
+        {0x92401c12, true, "and x18, x0, #0xff"},
+        {0xd204ce40, true, "eor x0, x18, #0xf0f0f0f0f0f0f0f0"},
+        {0x92800012, true, "mov x18, #-1"},
+        {0xf2a24692, true, "movk x18, #0x1234, lsl #16"},
+        {0xd3410c12, true, "ubfx x18, x0, #1, #3"},
+        {0xb3410e40, true, "bfxil x0, x18, #1, #3"},
+        {0x93d20c20, true, "extr x0, x1, x18, #3"},
+        {0x91810412, true, "addg x18, x0, #0x10, #1"},
+        {0x91810640, true, "addg x0, x18, #0x10, #1"},
+        // Branches, Exception Generating and System instructions.
+        {0xd61f0240, true, "br x18"},
+        {0xd63f0240, true, "blr x18"},
+        {0xd65f0240, true, "ret x18"},
+        {0xd71f0a53, true, "braa x18, x19"},
+        {0xd71f0812, true, "braa x0, x18"},
+        {0xb4000012, true, "cbz x18, ..."},
+        {0x36280012, true, "tbz w18, #5, ..."},
+        {0xd53bd052, true, "mrs x18, tpidr_el0"},
+        {0xd51b4212, true, "msr nzcv, x18"},
+        {0xd50b7432, true, "dc zva, x18"},
+        {0xd5287512, true, "sysl x18, #0, C7, C5, #0"},
+        // Data Processing -- Register.
+        {0x8b010012, true, "add x18, x0, x1"},
+        {0x8b120020, true, "add x0, x1, x18"},
+        {0x8a320020, true, "bic x0, x1, x18"},
+        {0x9a120020, true, "adc x0, x1, x18"},
+        {0xda120020, true, "sbc x0, x1, x18"},
+        {0x9ad20820, true, "udiv x0, x1, x18"},
+        {0x9ad22c20, true, "ror x0, x1, x18"},
+        {0xdac00012, true, "rbit x18, x0"},
+        {0x5ac01240, true, "clz w0, w18"},
+        {0xdac10012, true, "pacia x18, x0"},
+        {0xdac10240, true, "pacia x0, x18"},
+        {0x9a920020, true, "csel x0, x1, x18, eq"},
+        {0xfa520000, true, "ccmp x0, x18, #0, eq"},
+        {0xfa450a40, true, "ccmp x18, #5, #0, eq"},
+        {0xba008640, true, "rmif x18, #1, #0"},
+        {0x3a000a4d, true, "setf8 w18"},
+        {0x9b024820, true, "madd x0, x1, x2, x18"},
+        {0x9b02c820, true, "msub x0, x1, x2, x18"},
+        {0x9b2e4856, true, "smaddl x22, w2, w14, x18"},
+        {0x9ba2c820, true, "umsubl x0, w1, w2, x18"},
+        {0x9b4e7c52, true, "smulh x18, x2, x14"},
+        {0x9b4e7e56, true, "smulh x22, x18, x14"},
+        {0x9b527c56, true, "smulh x22, x2, x18"},
+        // Scalar Floating-Point and Advanced SIMD (GPR operands only).
+        {0x9e660012, true, "fmov x18, d0"},
+        {0x9e670240, true, "fmov d0, x18"},
+        {0x9e780012, true, "fcvtzs x18, d0"},
+        {0x9e620240, true, "scvtf d0, x18"},
+        {0x9e42fe40, true, "scvtf d0, x18, #1"},
+        {0x9e58fc12, true, "fcvtzs x18, d0, #1"},
+        {0x1e230240, true, "ucvtf s0, w18"},
+        {0x1e380012, true, "fcvtzs w18, s0"},
+        {0x1e260012, true, "fmov w18, s0"},
+        {0x1e270240, true, "fmov s0, w18"},
+        {0x1e7e0012, true, "fjcvtzs w18, d0"},
+        {0x0e043c12, true, "mov w18, v0.s[0]"},
+        {0x4e012c12, true, "smov x18, v0.b[0]"},
+        {0x4e010e40, true, "dup v0.16b, w18"},
+        {0x4e080e40, true, "dup v0.2d, x18"},
+        {0x4e181e40, true, "mov v0.d[1], x18"},
+        {0x4e183c12, true, "mov x18, v0.d[1]"},
+        // Loads and Stores.
+        {0xf9400012, true, "ldr x18, [x0]"},
+        {0xb9400012, true, "ldr w18, [x0]"},
+        {0x39400012, true, "ldrb w18, [x0]"},
+        {0xb9800012, true, "ldrsw x18, [x0]"},
+        {0xf9400240, true, "ldr x0, [x18]"},
+        {0xf9000640, true, "str x0, [x18, #8]"},
+        {0xf85f8240, true, "ldur x0, [x18, #-8]"},
+        {0xf8408412, true, "ldr x18, [x0], #8"},
+        {0xf8726820, true, "ldr x0, [x1, x18]"},
+        {0xf8327820, true, "str x0, [x1, x18, lsl #3]"},
+        {0x58000f12, true, "ldr x18, <literal>"},
+        {0xf9800240, true, "prfm pldl1keep, [x18]"},
+        {0xf9800252, true, "prfm pstl2keep, [x18]"},
+        {0xf8b26812, true, "prfm pstl2keep, [x0, x18]"},
+        {0xa9404c12, true, "ldp x18, x19, [x0]"},
+        {0xa9404813, true, "ldp x19, x18, [x0]"},
+        {0xa9400640, true, "ldp x0, x1, [x18]"},
+        {0x69404c12, true, "ldpsw x18, x19, [x0]"},
+        {0x3dc00240, true, "ldr q0, [x18]"},
+        {0xfd400252, true, "ldr d18, [x18]"},
+        {0x3cf26800, true, "ldr q0, [x0, x18]"},
+        {0xf9400252, true, "ldr x18, [x18]"},
+        {0xf8326a52, true, "str x18, [x18, x18]"},
+        {0xf8320020, true, "ldadd x18, x0, [x1]"},
+        {0xf8200032, true, "ldadd x0, x18, [x1]"},
+        {0xf8200241, true, "ldadd x0, x1, [x18]"},
+        {0xc8b27c20, true, "cas x18, x0, [x1]"},
+        {0xc8a07c32, true, "cas x0, x18, [x1]"},
+        {0xc8a07e41, true, "cas x0, x1, [x18]"},
+        {0xc8127c20, true, "stxr w18, x0, [x1]"},
+        {0xc8007c32, true, "stxr w0, x18, [x1]"},
+        {0xc8320440, true, "stxp w18, x0, x1, [x2]"},
+        {0xc8200452, true, "stxp w0, x18, x1, [x2]"},
+        {0xc8204841, true, "stxp w0, x1, x18, [x2]"},
+        {0xc85f7c12, true, "ldxr x18, [x0]"},
+        {0xc87f4c12, true, "ldxp x18, x19, [x0]"},
+        {0xc87f4813, true, "ldxp x19, x18, [x0]"},
+        {0xc8dffc12, true, "ldar x18, [x0]"},
+        {0xc89ffe40, true, "stlr x0, [x18]"},
+        {0x4c407240, true, "ld1 {v0.16b}, [x18]"},
+        {0x4cd27000, true, "ld1 {v0.16b}, [x0], x18"},
+        {0x0dd20000, true, "ld1 {v0.b}[0], [x0], x18"},
+        {0x4c928800, true, "st2 {v0.4s-v1.4s}, [x0], x18"},
+        {0xd9200832, true, "stg x18, [x1]"},
+        {0xd9200a40, true, "stg x0, [x18]"},
+        {0xd9600032, true, "ldg x18, [x1]"},
+        {0xf8200412, true, "ldraa x18, [x0]"},
+        {0xf8a00640, true, "ldrab x0, [x18]"},
+        {0x48327c94, true, "casp x18, x19, x20, x21, [x4]"},
+        {0x48207c92, true, "casp x0, x1, x18, x19, [x4]"},
+        // FP/SIMD register 18 is not x18.
+        {0x1e604012, false, "fmov d18, d0"},
+        {0x1e604240, false, "fmov d0, d18"},
+        {0x1e612812, false, "fadd d18, d0, d1"},
+        {0x4e21d412, false, "fadd v18.4s, v0.4s, v1.4s"},
+        {0x3dc00012, false, "ldr q18, [x0]"},
+        {0xfd000012, false, "str d18, [x0]"},
+        {0xad004c12, false, "stp q18, q19, [x0]"},
+        {0xfc616812, false, "ldr d18, [x0, x1]"},
+        {0x3cc10412, false, "ldr q18, [x0], #16"},
+        {0x4cc17812, false, "ld1 {v18.4s}, [x0], x1"},
+        {0x4d40c812, false, "ld1r {v18.4s}, [x0]"},
+        {0x0e043e40, false, "mov w0, v18.s[0]"},
+        {0x4e010c12, false, "dup v18.16b, w0"},
+        {0x4e012e40, false, "smov x0, v18.b[0]"},
+        {0x4e183e40, false, "mov x0, v18.d[1]"},
+        {0x9e660240, false, "fmov x0, d18"},
+        {0x9e670012, false, "fmov d18, x0"},
+        {0x9e780240, false, "fcvtzs x0, d18"},
+        {0x9e620012, false, "scvtf d18, x0"},
+        {0x1e230012, false, "ucvtf s18, w0"},
+        {0x1e7e0240, false, "fjcvtzs w0, d18"},
+        // Immediate and prefetch fields that hold 18.
+        {0x91004820, false, "add x0, x1, #18"},
+        {0xd2800240, false, "mov x0, #18"},
+        {0xf9404820, false, "ldr x0, [x1, #144]"},
+        {0xb9004820, false, "str w0, [x1, #72]"},
+        {0x8b024820, false, "add x0, x1, x2, lsl #18"},
+        {0xf9800012, false, "prfm pstl2keep, [x0]"},
+        {0xd8000232, false, "prfm pstl2keep, <literal>"},
+        {0xf8800012, false, "prfum pstl2keep, [x0]"},
+        {0x36900240, false, "tbz w0, #18, ..."},
+        // Fixed fields set to 18 (non-canonical encodings).
+        {0x0892ec2c, false, "stlrb w12, [x1] (Rs/Rt2 fixed)"},
+        {0xc8054820, false, "stxr w5, x0, [x1] (Rt2 fixed)"},
+        {0xc8527c20, false, "ldxr x0, [x1] (Rs fixed)"},
+        {0xc8720440, false, "ldxp x0, x1, [x2] (Rs fixed)"},
+        {0x9b4e4856, false, "smulh x22, x2, x14 (Ra fixed)"},
+        // No x18 register at all.
+        {0xf9400420, false, "ldr x0, [x1, #8]"},
+        {0xf85f8020, false, "ldur x0, [x1, #-8]"},
+        {0xa9090440, false, "stp x0, x1, [x2, #144]"},
+        {0xf8200041, false, "ldadd x0, x1, [x2]"},
+        {0xc8a07c41, false, "cas x0, x1, [x2]"},
+        {0xc8007c41, false, "stxr w0, x1, [x2]"},
+        {0xc8200861, false, "stxp w0, x1, x2, [x3]"},
+        {0xc85f7c20, false, "ldxr x0, [x1]"},
+        {0xc87f0440, false, "ldxp x0, x1, [x2]"},
+        {0xc8dffc20, false, "ldar x0, [x1]"},
+        {0xc89ffc20, false, "stlr x0, [x1]"},
+        {0x9b020c20, false, "madd x0, x1, x2, x3"},
+        {0xd71f0801, false, "braa x0, x1"},
+        {0xd53b4200, false, "mrs x0, nzcv"},
+        {0x4c407000, false, "ld1 {v0.16b}, [x0]"},
+        {0x4cc17000, false, "ld1 {v0.16b}, [x0], x1"},
+        {0x0dc18000, false, "ld1 {v0.s}[0], [x0], x1"},
+    };
+    for (const X18Case& c : cases) {
+        char what[160];
+        std::snprintf(what, sizeof what, "x18 decoder: %08x %s %s", c.word, c.instruction,
+                      c.uses ? "uses x18" : "does not use x18");
+        expect(a64::uses_x18(c.word) == c.uses, what);
+    }
+}
+
+void test_x18_use_refused() {
+    test::ElfSpec spec;
+    spec.code = {0x91000412, a64::kRet};  // add x18, x0, #1 ; ret
+    spec.symbols.push_back({"x18_fn", 0x1000, 8});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "x18 use is refused");
+    expect(analysis.x18_uses == 1 && analysis.first_x18 == 0x1000,
+           "x18 refusal counts one use at 0x1000");
+    expect(has_refusal(analysis,
+                       "x18 is reserved on iOS and not rewritten yet (1 use, first at 0x1000)"),
+           "x18 refusal names the count and address");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(container.empty() && !error.empty(), "x18 refusal produces no container");
+}
+
+void test_x18_multiple_uses_refused() {
+    test::ElfSpec spec;
+    // ret ; ldr x18, [x0] ; str x18, [x0, #8] ; ret
+    spec.code = {a64::kRet, 0xf9400012, 0xf9000412, a64::kRet};
+    spec.symbols.push_back({"x18_multi", 0x1000, 16});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "multiple x18 uses are refused");
+    expect(analysis.x18_uses == 2 && analysis.first_x18 == 0x1004,
+           "x18 uses are counted with the first address");
+    expect(has_refusal(analysis,
+                       "x18 is reserved on iOS and not rewritten yet (2 uses, first at 0x1004)"),
+           "x18 refusal uses the plural and the first address");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(container.empty() && !error.empty(), "multiple x18 uses produce no container");
+}
+
+void test_x18_simd_and_immediates_allowed() {
+    test::ElfSpec spec;
+    spec.code = {
+        0x1e604012,  // fmov d18, d0
+        0x9e780240,  // fcvtzs x0, d18
+        0x3dc00012,  // ldr q18, [x0]
+        0x0e043e40,  // mov w0, v18.s[0]
+        0x4e010c12,  // dup v18.16b, w0
+        0x91004820,  // add x0, x1, #18
+        0xd2800240,  // mov x0, #18
+        0xf9404820,  // ldr x0, [x1, #144]
+        0xb9004820,  // str w0, [x1, #72]
+        0x8b024820,  // add x0, x1, x2, lsl #18
+        0xf9800012,  // prfm pstl2keep, [x0]
+        0x0892ec2c,  // non-canonical stlrb (fixed fields set to 18)
+        0x9b4e4856,  // non-canonical smulh (fixed Ra set to 18)
+        a64::kRet,
+    };
+    spec.symbols.push_back({"x18_free", 0x1000, static_cast<uint64_t>(spec.code.size()) * 4});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    if (!analysis.ok()) dump_refusals(analysis);
+    expect(analysis.ok(), "SIMD register 18 and immediates 18 are not refused");
+    expect(analysis.x18_uses == 0, "SIMD register 18 and immediates 18 count as zero x18 uses");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(error.empty(), "x18-free ELF converts: " + error);
+    verify_container(analysis, container, "x18-free");
+}
+
+void test_x18_fixture(const std::string& dir) {
+    const std::vector<uint8_t> bytes = read_file(dir + "/libprobe_x18.so");
+    expect(!bytes.empty(), "fixture libprobe_x18.so is readable");
+    Analysis analysis = analyze_elf(bytes);
+    expect(!analysis.ok(), "libprobe_x18.so is refused");
+    expect(analysis.x18_uses == 4, "libprobe_x18.so has four x18 uses");
+    expect(!analysis.function_ranges.empty() &&
+               analysis.first_x18 == analysis.function_ranges.front().start,
+           "libprobe_x18.so first x18 use is the first instruction of pk_x18_add");
+    expect(has_refusal(analysis, "x18 is reserved on iOS and not rewritten yet (4 uses, first at 0x"),
+           "libprobe_x18.so refusal names four uses and the first address");
+    std::string error;
+    const std::vector<uint8_t> container = build_container(analysis, error);
+    expect(container.empty() && !error.empty(), "libprobe_x18.so refusal produces no container");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -441,6 +715,11 @@ int main(int argc, char** argv) {
     test_malformed_eh_frame_refused();
     test_no_function_ranges_refused();
     test_invalid_inputs_refused();
+    test_x18_decoder();
+    test_x18_use_refused();
+    test_x18_multiple_uses_refused();
+    test_x18_simd_and_immediates_allowed();
+    test_x18_fixture(fixtures);
     if (g_failures != 0) {
         std::cout << g_failures << " failure(s)\n";
         return 1;
