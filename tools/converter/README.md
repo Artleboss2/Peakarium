@@ -10,6 +10,17 @@ SVE/SME instructions, and writes the container. The loader that consumes the
 container does not exist yet, so the output cannot run on the iPhone at this
 step.
 
+## Pipeline at a glance
+
+<p align="center">
+  <img src="../../docs/images/converter-pipeline.svg" alt="Converter pipeline: ELF input, analyze, rewrite, lay out, Mach-O output, with check and convert modes" width="100%">
+</p>
+
+`libfoo.so → analyze → rewrite → lay out → out.dylib`
+
+`check` runs the analysis and the layout preflight; `convert` also writes the
+container. Anything unsupported is refused with every reason listed at once.
+
 ## Build and test
 
 Requires a C++20 compiler (`clang++` from the Xcode Command Line Tools on
@@ -92,6 +103,28 @@ back to the instruction after the site (or to the guest target for a rewritten
 conditional branch). Nothing else in the function moves, so other PC-relative
 references stay valid; PC-relative `x18` sites rebuild their target inside the
 island.
+
+### x18 islands at a glance
+
+<p align="center">
+  <img src="../../docs/images/x18-islands.svg" alt="x18 site, signed island and per-thread block, with the five island variants and sizes" width="100%">
+</p>
+
+A guest `x18` site branches to its island in `__PEAKARIUM_TEXT`; the island
+loads and stores the guest value in the per-thread block and returns to
+`site + 4`. The block lives in TSD slot 6 and holds guest TP at `+0`, guest
+`x18` at `+8`, the save stack top at `+16`, then the save area.
+
+## Container layout
+
+<p align="center">
+  <img src="../../docs/images/container-layout.svg" alt="Mach-O dylib container layout with __TEXT, __GUEST, __PEAKARIUM_TEXT, __PEAKARIUM_DATA and __LINKEDIT" width="100%">
+</p>
+
+Container segments on 16 KiB pages: `__TEXT` holds the Mach-O header, guest
+segments follow with `container = guest + 0x4000`, then the converter's RX
+island segment and RW metadata, then `__LINKEDIT`. Exact offsets and fields:
+[`docs/container-format.md`](../../docs/container-format.md).
 
 ## What v0 refuses
 
