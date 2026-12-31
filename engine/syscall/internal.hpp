@@ -81,6 +81,8 @@ struct Mapping {
     std::uint64_t base = 0;
     std::uint64_t length = 0;
     std::uint64_t prot = 0;
+    bool shared = false;
+    bool anonymous = false;
 };
 
 struct SyscallImpl {
