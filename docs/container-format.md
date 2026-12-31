@@ -102,9 +102,13 @@ creation.
 
 ## Not covered yet
 
-- `x18` uses are not detected or rewritten in v0, and are not refused either;
-  such code converts silently. Build the probe without x18 (the current NDK
-  default).
+- `x18` uses are detected and refused in v0, not rewritten yet: any baseline
+  A64 instruction that names `x18` in a general-purpose register field makes
+  the converter refuse the library (reason gives the count and the first
+  address), and no container is written. SVE and SME encodings are not
+  decoded, so an `x18` operand inside SVE/SME code is not seen (the A13 has no
+  SVE/SME). The word-level scan can also refuse a literal-pool word that
+  happens to decode as an `x18` use.
 - Guest relocations are not applied by the converter; the loader applies them
   to data pages only.
 - The container is unsigned; the milestone 1 signing gate decides how it is
