@@ -47,8 +47,9 @@ struct SyscallConfig {
 ///   return -ENOSYS and existing non-symlinks return -EINVAL;
 /// - sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets through
 ///   host BSD sockets (socket, bind, listen, accept/accept4, connect, sendto,
-///   recvfrom, getsockname, getpeername, setsockopt, getsockopt, shutdown,
-///   read/write and O_NONBLOCK via fcntl) and AF_UNIX socketpair. Supported
+///   recvfrom, sendmsg, recvmsg, getsockname, getpeername, setsockopt,
+///   getsockopt, shutdown, read/write and O_NONBLOCK via fcntl) and AF_UNIX
+///   socketpair. Supported
 ///   options are a narrow set (SO_REUSEADDR, SO_TYPE, SO_ERROR, SO_BROADCAST,
 ///   SO_SNDBUF/SO_RCVBUF, SO_KEEPALIVE, SO_LINGER, SO_REUSEPORT,
 ///   SO_RCVTIMEO/SO_SNDTIMEO, IP_TOS/IP_TTL, IPV6_V6ONLY, TCP_NODELAY,
@@ -56,8 +57,19 @@ struct SyscallConfig {
 ///   other options return -ENOPROTOOPT and unknown levels return -EOPNOTSUPP.
 ///   sendto/recvfrom accept MSG_OOB, MSG_PEEK, MSG_DONTROUTE, MSG_DONTWAIT,
 ///   MSG_EOR, MSG_MORE (send), MSG_NOSIGNAL, MSG_CONFIRM, MSG_WAITALL and
-///   MSG_TRUNC (receive); other flags return -EINVAL. mmap on a socket fd
-///   returns -EPERM. ppoll supports up to 1048576 pollfd entries: socket and
+///   MSG_TRUNC (receive); other flags return -EINVAL. sendmsg/recvmsg read a
+///   56-byte AArch64 msghdr with up to 1024 iovecs (total capped at
+///   0x7ffff000 bytes) and an optional msg_name address (AF_INET/AF_INET6;
+///   AF_UNIX sendmsg msg_name destinations return -ENOSYS and non-null
+///   msg_name with msg_namelen=0 is treated as no destination; recvmsg reports
+///   AF_UNIX source addresses when present), accept the same flags plus
+///   MSG_CMSG_CLOEXEC (receive, ignored), report output msg_flags for
+///   MSG_TRUNC/MSG_OOB/MSG_EOR/MSG_CTRUNC and write recvmsg msg_namelen
+///   (preserved when msg_name is null) and msg_controllen=0; ancillary control
+///   data is not implemented, so sendmsg with a non-empty msg_controllen
+///   returns -EFAULT when msg_control is null and -ENOSYS otherwise, while
+///   recvmsg ignores its control buffer. mmap on a socket fd returns -EPERM.
+///   ppoll supports up to 1048576 pollfd entries: socket and
 ///   host-file descriptors wait on host poll(2), directory snapshots and
 ///   memfd report only requested read/write readiness bits (POLLIN,
 ///   POLLRDNORM, POLLOUT, POLLWRNORM), while POLLPRI and band bits wait for
@@ -66,10 +78,9 @@ struct SyscallConfig {
 ///   fd_sets and returns -EBADF for a descriptor not in the table. Both use
 ///   millisecond timeout rounding and validate a non-null signal mask argument
 ///   (8-byte sigset) but do not apply it because signal delivery is not
-///   implemented; POLLRDHUP is mapped only where the host defines it; sendmsg
-///   and recvmsg are not routed and are counted as unsupported; AF_UNIX
-///   pathname bind/connect and AF_UNIX sendto destinations return -ENOSYS
-///   directly;
+///   implemented; POLLRDHUP is mapped only where the host defines it; AF_UNIX
+///   pathname bind/connect and AF_UNIX sendto/sendmsg destinations return
+///   -ENOSYS directly; recvmsg still reports AF_UNIX source addresses;
 /// - real signal delivery is not implemented and returns -ENOSYS (counted
 ///   when it reaches the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
