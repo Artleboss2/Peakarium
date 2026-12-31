@@ -35,9 +35,14 @@ struct SyscallConfig {
 ///   futex wait queues and fd/memory tables are thread-safe;
 /// - directory reads use a snapshot taken at openat(2) time;
 /// - symlinks in guest mounts are never followed (EACCES/ELOOP);
-/// - file-backed mmap, sockets, mremap, readlinkat and signal delivery are
-///   not implemented and return -ENOSYS (counted when they reach the
-///   default dispatcher);
+/// - file-backed mmap maps host files (MAP_PRIVATE/MAP_SHARED) directly and
+///   serves memfd as a private snapshot; shared memfd, MAP_FIXED,
+///   MAP_FIXED_NOREPLACE and MAP_HUGETLB return -ENOSYS directly;
+/// - mremap supports private anonymous mappings only (grow with
+///   MREMAP_MAYMOVE, shrink in place); shared, file-backed, MREMAP_FIXED and
+///   MREMAP_DONTUNMAP forms return -ENOSYS directly;
+/// - sockets, readlinkat and signal delivery are not implemented and return
+///   -ENOSYS (counted when they reach the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
 ///   overflow are rejected with -EFAULT, arbitrary bad pointers are not
 ///   probed.
