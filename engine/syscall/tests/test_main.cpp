@@ -207,7 +207,7 @@ void test_memory_wx() {
 
     // Validation errors and unsupported forms.
     CHECK_EQ(f.invoke(abi::kSysMmap, {0, 0, rw, anon, nofd, 0}), -abi::kEinval);
-    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate, nofd, 0}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate, nofd, 0}), -abi::kEbadf);
     CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, anon | abi::kMapFixed, nofd, 0}),
              -abi::kEnosys);
     CHECK_EQ(f.invoke(abi::kSysMmap, {0, 4096, rw, anon, nofd, 1}), -abi::kEinval);
@@ -227,6 +227,287 @@ void test_memory_wx() {
              0);  // already unmapped: Linux returns 0
     CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base) + 1, 4096}),
              -abi::kEinval);
+}
+
+void test_file_mmap_and_mremap() {
+    Fixture f;
+    const std::uint64_t rw = abi::kProtRead | abi::kProtWrite;
+    const std::uint64_t nofd = ~std::uint64_t(0);
+    std::string pattern(8192, '\0');
+    for (std::size_t i = 0; i < pattern.size(); ++i) {
+        pattern[i] = static_cast<char>((i % 251) + 1);
+    }
+    write_host_file(f.temp.data / "map.bin", pattern);
+    const char* file_path = "/data/data/com.example.probe/map.bin";
+
+    // File-backed private read-only mapping and offset handling.
+    const std::int64_t fd = open_at(f, abi::kAtFdcwd, file_path, abi::kORdonly);
+    CHECK(fd >= 3);
+    const std::int64_t base = f.invoke(abi::kSysMmap,
+                                       {0, 4096, abi::kProtRead, abi::kMapPrivate,
+                                        static_cast<std::uint64_t>(fd), 0});
+    CHECK(base > 0);
+    CHECK_EQ(base % 4096, 0);
+    const auto* mapped = reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(base));
+    CHECK(std::memcmp(mapped, pattern.data(), 4096) == 0);
+    const std::int64_t second = f.invoke(abi::kSysMmap,
+                                         {0, 4096, abi::kProtRead, abi::kMapShared,
+                                          static_cast<std::uint64_t>(fd), 4096});
+    CHECK(second > 0);
+    const auto* mapped_second =
+        reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(second));
+    CHECK(std::memcmp(mapped_second, pattern.data() + 4096, 4096) == 0);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead, abi::kMapPrivate,
+                       static_cast<std::uint64_t>(fd), 1}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead, abi::kMapPrivate, nofd, 0}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead | abi::kProtExec, abi::kMapPrivate,
+                       static_cast<std::uint64_t>(fd), 0}),
+             -abi::kEperm);
+    const std::int64_t dirfd = open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe",
+                                       abi::kORdonly);
+    CHECK(dirfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead, abi::kMapPrivate,
+                       static_cast<std::uint64_t>(dirfd), 0}),
+             -abi::kEnodev);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dirfd)});
+
+    // A writable shared mapping needs a writable descriptor.
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, rw, abi::kMapShared,
+                       static_cast<std::uint64_t>(fd), 0}),
+             -abi::kEacces);
+
+    // MAP_PRIVATE writes stay private; the file descriptor can be closed
+    // while the mapping is still alive.
+    const std::int64_t rw_fd = open_at(f, abi::kAtFdcwd, file_path, abi::kORdwr);
+    CHECK(rw_fd >= 3);
+    const std::int64_t private_rw = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate, static_cast<std::uint64_t>(rw_fd), 0});
+    CHECK(private_rw > 0);
+    auto* private_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(private_rw));
+    private_bytes[0] = 'P';
+    CHECK_EQ(private_bytes[0], 'P');
+    char first = 0;
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(rw_fd), ptr_of(&first), 1, 0}),
+             1);
+    CHECK_EQ(first, pattern[0]);
+
+    // MAP_SHARED writes reach the file and survive close(fd).
+    const std::int64_t shared = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapShared, static_cast<std::uint64_t>(rw_fd), 0});
+    CHECK(shared > 0);
+    auto* shared_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(shared));
+    CHECK_EQ(shared_bytes[1], static_cast<unsigned char>(pattern[1]));
+    shared_bytes[1] = 'S';
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(rw_fd)});
+    CHECK_EQ(shared_bytes[1], 'S');
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(fd), ptr_of(&first), 1, 1}),
+             1);
+    CHECK_EQ(first, 'S');
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)});
+
+    // File-backed mappings cannot be moved by the anonymous-only mremap v0.
+    CHECK_EQ(f.invoke(abi::kSysMremap,
+                      {static_cast<std::uint64_t>(base), 4096, 8192, abi::kMremapMaymove, 0}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(base), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(second), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(private_rw), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(shared), 4096}), 0);
+
+    // Memfd private mappings see a snapshot; shared memfd mappings are open.
+    const std::int64_t memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("map"), 0});
+    CHECK(memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {static_cast<std::uint64_t>(memfd), ptr_of("memfd-data"), 10}),
+             10);
+    const std::int64_t mem_mapping = f.invoke(
+        abi::kSysMmap, {0, 4096, abi::kProtRead, abi::kMapPrivate,
+                        static_cast<std::uint64_t>(memfd), 0});
+    CHECK(mem_mapping > 0);
+    const auto* mem_bytes =
+        reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(mem_mapping));
+    CHECK(std::memcmp(mem_bytes, "memfd-data", 10) == 0);
+    CHECK_EQ(mem_bytes[10], 0);
+    CHECK_EQ(mem_bytes[4095], 0);
+
+    // Private memfd mappings are isolated snapshots: writes through the
+    // mapping do not reach the memfd and later memfd writes are not seen.
+    const std::int64_t mem_rw = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate,
+                        static_cast<std::uint64_t>(memfd), 0});
+    CHECK(mem_rw > 0);
+    auto* mem_rw_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(mem_rw));
+    mem_rw_bytes[0] = 'X';
+    CHECK_EQ(f.invoke(abi::kSysPwrite64,
+                      {static_cast<std::uint64_t>(memfd), ptr_of("Z"), 1, 1}),
+             1);
+    CHECK_EQ(mem_rw_bytes[0], 'X');
+    CHECK_EQ(mem_rw_bytes[1], 'e');
+    char memfd_head[2] = {0};
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {static_cast<std::uint64_t>(memfd), ptr_of(memfd_head), 2, 0}),
+             2);
+    CHECK_EQ(memfd_head[0], 'm');
+    CHECK_EQ(memfd_head[1], 'Z');
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(memfd)});
+    CHECK_EQ(reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(mem_mapping))[0],
+             'm');
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(mem_mapping), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(mem_rw), 4096}), 0);
+    const std::int64_t memfd2 = f.invoke(abi::kSysMemfdCreate, {ptr_of("shared"), 0});
+    CHECK(memfd2 >= 3);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead, abi::kMapShared,
+                       static_cast<std::uint64_t>(memfd2), 0}),
+             -abi::kEnosys);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(memfd2)});
+
+    // mremap: anonymous private grow (moves), shrink (in place).
+    const std::int64_t anon_base = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate | abi::kMapAnonymous, nofd, 0});
+    CHECK(anon_base > 0);
+    auto* anon_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(anon_base));
+    anon_bytes[0] = 0x11;
+    anon_bytes[4095] = 0x22;
+    CHECK_EQ(f.invoke(abi::kSysMremap,
+                      {static_cast<std::uint64_t>(anon_base), 4096, 8192, 0}),
+             -abi::kEnomem);
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(anon_base), 4096, rw}),
+             0);
+    const std::int64_t grown = f.invoke(
+        abi::kSysMremap,
+        {static_cast<std::uint64_t>(anon_base), 4096, 8192, abi::kMremapMaymove, 0});
+    CHECK(grown > 0);
+    CHECK_EQ(grown % 4096, 0);
+    auto* grown_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(grown));
+    CHECK_EQ(grown_bytes[0], 0x11);
+    CHECK_EQ(grown_bytes[4095], 0x22);
+    CHECK_EQ(grown_bytes[4096], 0);
+    CHECK_EQ(grown_bytes[8191], 0);
+    grown_bytes[8191] = 0x33;
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(anon_base), 4096, abi::kProtRead}),
+             -abi::kEnomem);  // old mapping was moved away
+    const std::int64_t shrunk = f.invoke(
+        abi::kSysMremap, {static_cast<std::uint64_t>(grown), 8192, 4096, 0, 0});
+    CHECK_EQ(shrunk, grown);
+    CHECK_EQ(grown_bytes[4095], 0x22);
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(grown) + 4096, 4096, rw}),
+             -abi::kEnomem);  // tail page was unmapped
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(grown), 4096}), 0);
+
+    // mremap validation and unsupported forms.
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(grown), 4096, 8192,
+                                        abi::kMremapMaymove, 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {1, 4096, 8192, abi::kMremapMaymove, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(anon_base), 0, 8192,
+                                        abi::kMremapMaymove, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(anon_base), 4096, 0,
+                                        abi::kMremapMaymove, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(anon_base), 4096, 8192,
+                                        abi::kMremapFixed, 0}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(anon_base), 4096, 8192,
+                                        abi::kMremapDontunmap, 0}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMremap, {static_cast<std::uint64_t>(anon_base), 4096, 8192,
+                                        0x80, 0}),
+             -abi::kEinval);
+
+    // A PROT_NONE mapping keeps its bytes across a moving mremap.
+    const std::int64_t hidden = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapPrivate | abi::kMapAnonymous, nofd, 0});
+    CHECK(hidden > 0);
+    reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(hidden))[0] = 0x5A;
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(hidden), 4096, abi::kProtNone}),
+             0);
+    const std::int64_t moved = f.invoke(
+        abi::kSysMremap,
+        {static_cast<std::uint64_t>(hidden), 4096, 8192, abi::kMremapMaymove, 0});
+    CHECK(moved > 0);
+    CHECK_EQ(f.invoke(abi::kSysMprotect,
+                      {static_cast<std::uint64_t>(moved), 8192, abi::kProtRead}),
+             0);
+    const auto* hidden_bytes =
+        reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(moved));
+    CHECK_EQ(hidden_bytes[0], 0x5A);
+    CHECK_EQ(hidden_bytes[8191], 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(moved), 8192}), 0);
+
+    // Partial mremap splits the source mapping and moves only the named part.
+    const std::int64_t split = f.invoke(
+        abi::kSysMmap, {0, 8192, rw, abi::kMapPrivate | abi::kMapAnonymous, nofd, 0});
+    CHECK(split > 0);
+    auto* split_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(split));
+    split_bytes[0] = 0x41;
+    split_bytes[4096] = 0x42;
+    const std::int64_t moved_part = f.invoke(
+        abi::kSysMremap,
+        {static_cast<std::uint64_t>(split), 4096, 8192, abi::kMremapMaymove, 0});
+    CHECK(moved_part > 0);
+    CHECK_EQ(reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(moved_part))[0], 0x41);
+    CHECK_EQ(split_bytes[4096], 0x42);  // untouched tail stays at the old address
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(split) + 4096, 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(moved_part), 8192}), 0);
+
+    // Shared anonymous mappings are refused by mremap v0.
+    const std::int64_t shared_anon = f.invoke(
+        abi::kSysMmap, {0, 4096, rw, abi::kMapShared | abi::kMapAnonymous, nofd, 0});
+    CHECK(shared_anon > 0);
+    CHECK_EQ(f.invoke(abi::kSysMremap,
+                      {static_cast<std::uint64_t>(shared_anon), 4096, 8192,
+                       abi::kMremapMaymove, 0}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(shared_anon), 4096}), 0);
+
+    // mprotect splits records; re-protecting the whole range merges them again
+    // so a following whole-mapping mremap sees one contiguous mapping.
+    const std::int64_t merged = f.invoke(
+        abi::kSysMmap, {0, 8192, rw, abi::kMapPrivate | abi::kMapAnonymous, nofd, 0});
+    CHECK(merged > 0);
+    auto* merged_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(merged));
+    merged_bytes[0] = 0x61;
+    merged_bytes[4096] = 0x62;
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(merged), 4096, abi::kProtRead}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMprotect, {static_cast<std::uint64_t>(merged), 4096, rw}), 0);
+    const std::int64_t remapped = f.invoke(
+        abi::kSysMremap,
+        {static_cast<std::uint64_t>(merged), 8192, 12288, abi::kMremapMaymove, 0});
+    CHECK(remapped > 0);
+    const auto* remapped_bytes =
+        reinterpret_cast<const unsigned char*>(static_cast<std::uintptr_t>(remapped));
+    CHECK_EQ(remapped_bytes[0], 0x61);
+    CHECK_EQ(remapped_bytes[4096], 0x62);
+    CHECK_EQ(remapped_bytes[8192], 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(remapped), 12288}), 0);
+
+    // Shrinking the first part of a bigger split mapping keeps the tail.
+    const std::int64_t shrink_split = f.invoke(
+        abi::kSysMmap, {0, 8192, rw, abi::kMapPrivate | abi::kMapAnonymous, nofd, 0});
+    CHECK(shrink_split > 0);
+    auto* shrink_bytes = reinterpret_cast<unsigned char*>(static_cast<std::uintptr_t>(shrink_split));
+    shrink_bytes[0] = 0x71;
+    shrink_bytes[4096] = 0x72;
+    CHECK_EQ(f.invoke(abi::kSysMprotect,
+                      {static_cast<std::uint64_t>(shrink_split), 4096, abi::kProtRead}), 0);
+    const std::int64_t shrunk_part = f.invoke(
+        abi::kSysMremap, {static_cast<std::uint64_t>(shrink_split), 4096, 4096, 0, 0});
+    CHECK_EQ(shrunk_part, shrink_split);
+    CHECK_EQ(shrink_bytes[0], 0x71);
+    CHECK_EQ(shrink_bytes[4096], 0x72);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(shrink_split), 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMunmap, {static_cast<std::uint64_t>(shrink_split) + 4096, 4096}), 0);
 }
 
 void test_brk() {
@@ -969,6 +1250,7 @@ void test_unsupported() {
 int main() {
     test_configuration();
     test_memory_wx();
+    test_file_mmap_and_mremap();
     test_brk();
     test_virtual_paths();
     test_create_stat_dirs();
