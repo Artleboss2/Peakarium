@@ -174,8 +174,9 @@ island segment and RW metadata, then `__LINKEDIT`. Exact offsets and fields:
   that fills the syscall slot at run time. The portable loader core
   (`engine/loader`) parses the metadata and owns the block layout; the
   syscall layer core (`engine/syscall`) answers Linux syscalls.
-- APS2 packed relocations are detected and refused by loader v0 (planned
-  next).
+- APS2 packed relocations are decoded by loader v0 from
+  `DT_ANDROID_RELA`/`DT_ANDROID_RELASZ` (Android `REL` and Android `RELR`
+  tags are refused).
 - Running converted code on an iPhone 11 (`peakarium build` exists on the
   build machine; the runtime is not wired into the shell yet).
 
