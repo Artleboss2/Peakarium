@@ -145,10 +145,15 @@ struct IslandSlot {
 
 size_t island_size(SiteKind kind, uint8_t reg) {
     switch (kind) {
-        case SiteKind::TpRead: return reg == 31 ? 0 : 16;
-        case SiteKind::TpWrite: return 28;
+        case SiteKind::TpRead: return reg == 31 ? 0 : 20;
+        case SiteKind::TpWrite: return 32;
+        case SiteKind::TpReadX18: return 32;
+        case SiteKind::TpWriteX18: return 32;
         case SiteKind::Svc: return 24;
         case SiteKind::NopRead: return 0;
+        case SiteKind::X18Small: return 36;
+        case SiteKind::X18Big: return 88;
+        case SiteKind::X18CondBranch: return 40;
     }
     return 0;
 }
@@ -376,6 +381,12 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
     }
 
     // Patch call sites and emit islands.
+    auto branch_to = [&](uint64_t pc, uint64_t target, uint32_t& out) -> bool {
+        const int64_t delta = static_cast<int64_t>(target) - static_cast<int64_t>(pc);
+        if (!a64::branch_delta_fits(delta)) return false;
+        out = a64::encode_b(delta);
+        return true;
+    };
     for (size_t i = 0; i < analysis.sites.size(); ++i) {
         const Site& site = analysis.sites[i];
         const IslandSlot& slot = slots[i];
@@ -390,7 +401,8 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
         }
         const uint64_t site_runtime = site_container;
         const uint64_t island_runtime = slot.vaddr;
-        const int64_t to_island = static_cast<int64_t>(island_runtime - site_runtime);
+        const int64_t to_island =
+            static_cast<int64_t>(island_runtime) - static_cast<int64_t>(site_runtime);
         if (!a64::branch_delta_fits(to_island)) {
             error = "site at 0x" + [&site] {
                 char buffer[32];
@@ -413,12 +425,14 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
         const size_t n = slot.size / 4;
         std::vector<uint32_t> words;
         words.reserve(n);
+        bool append_back_branch = true;
         switch (site.kind) {
             case SiteKind::TpRead: {
                 const unsigned reg = site.reg;
                 words.push_back(a64::mrs_tpidrro_el0(reg));
                 words.push_back(a64::and_clear_low_three_bits(reg));
                 words.push_back(a64::ldr_x(reg, reg, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(reg, reg, a64::kThreadBlockTpOffset));
                 break;
             }
             case SiteKind::TpWrite: {
@@ -426,7 +440,28 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
                 words.push_back(a64::mov_x(16, site.reg));
                 words.push_back(a64::mrs_tpidrro_el0(17));
                 words.push_back(a64::and_clear_low_three_bits(17));
-                words.push_back(a64::str_x(16, 17, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(17, 17, a64::kTsdSlot6Offset));
+                words.push_back(a64::str_x(16, 17, a64::kThreadBlockTpOffset));
+                words.push_back(a64::kLdpX16X17PostIndex);
+                break;
+            }
+            case SiteKind::TpReadX18: {
+                words.push_back(a64::kStpX16X17PreIndex);
+                words.push_back(a64::mrs_tpidrro_el0(16));
+                words.push_back(a64::and_clear_low_three_bits(16));
+                words.push_back(a64::ldr_x(16, 16, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(17, 16, a64::kThreadBlockTpOffset));
+                words.push_back(a64::str_x(17, 16, a64::kThreadBlockX18Offset));
+                words.push_back(a64::kLdpX16X17PostIndex);
+                break;
+            }
+            case SiteKind::TpWriteX18: {
+                words.push_back(a64::kStpX16X17PreIndex);
+                words.push_back(a64::mrs_tpidrro_el0(16));
+                words.push_back(a64::and_clear_low_three_bits(16));
+                words.push_back(a64::ldr_x(16, 16, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(17, 16, a64::kThreadBlockX18Offset));
+                words.push_back(a64::str_x(17, 16, a64::kThreadBlockTpOffset));
                 words.push_back(a64::kLdpX16X17PostIndex);
                 break;
             }
@@ -451,15 +486,127 @@ std::vector<uint8_t> build_container(Analysis& analysis, std::string& error) {
             }
             case SiteKind::NopRead:
                 break;
+            case SiteKind::X18Small: {
+                const a64::X18Info info = a64::analyze_x18(site.word);
+                a64::X18Scratch scratch;
+                if (!info.uses || !a64::choose_x18_scratch(site.word, info, false, scratch)) {
+                    error = "internal error: cannot pick x18 scratch registers";
+                    return {};
+                }
+                const unsigned b = scratch.block;
+                const unsigned v = scratch.value;
+                words.push_back(a64::stp_pre_index(b, v, 31, -16));
+                words.push_back(a64::mrs_tpidrro_el0(b));
+                words.push_back(a64::and_clear_low_three_bits(b));
+                words.push_back(a64::ldr_x(b, b, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(v, b, a64::kThreadBlockX18Offset));
+                uint32_t rewritten = 0;
+                if (!a64::rewrite_x18_instruction(site.word, info, v, site_runtime,
+                                                  slot.vaddr + words.size() * 4,
+                                                  rewritten)) {
+                    error = "x18 PC-relative instruction target is out of range of its island";
+                    return {};
+                }
+                words.push_back(rewritten);
+                words.push_back(a64::str_x(v, b, a64::kThreadBlockX18Offset));
+                words.push_back(a64::ldp_post_index(b, v, 31, 16));
+                break;
+            }
+            case SiteKind::X18Big: {
+                const a64::X18Info info = a64::analyze_x18(site.word);
+                a64::X18Scratch scratch;
+                if (!info.uses || !a64::choose_x18_scratch(site.word, info, true, scratch)) {
+                    error = "internal error: cannot pick x18 scratch registers";
+                    return {};
+                }
+                const unsigned a = scratch.extra;
+                const unsigned b = scratch.block;
+                const unsigned v = scratch.value;
+                words.push_back(a64::stp_pre_index(a, b, 31,
+                                                    -static_cast<int64_t>(
+                                                        a64::kX18BigScratchOffset)));
+                words.push_back(a64::mrs_tpidrro_el0(a));
+                words.push_back(a64::and_clear_low_three_bits(a));
+                words.push_back(a64::ldr_x(a, a, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(b, a, a64::kThreadBlockSaveTopOffset));
+                words.push_back(a64::sub_imm(b, b, a64::kThreadBlockSaveChunk));
+                words.push_back(a64::str_x(b, a, a64::kThreadBlockSaveTopOffset));
+                words.push_back(a64::str_x(v, b, 16));
+                words.push_back(a64::ldr_x(v, 31, 0));
+                words.push_back(a64::str_x(v, b, 0));
+                words.push_back(a64::ldr_x(v, 31, 8));
+                words.push_back(a64::str_x(v, b, 8));
+                words.push_back(a64::add_imm(31, 31, a64::kX18BigScratchOffset));
+                words.push_back(a64::ldr_x(v, a, a64::kThreadBlockX18Offset));
+                uint32_t rewritten = 0;
+                if (!a64::rewrite_x18_instruction(site.word, info, v, site_runtime,
+                                                  slot.vaddr + words.size() * 4,
+                                                  rewritten)) {
+                    error = "x18 PC-relative instruction target is out of range of its island";
+                    return {};
+                }
+                words.push_back(rewritten);
+                words.push_back(a64::str_x(v, a, a64::kThreadBlockX18Offset));
+                words.push_back(a64::add_imm(v, b, a64::kThreadBlockSaveChunk));
+                words.push_back(a64::str_x(v, a, a64::kThreadBlockSaveTopOffset));
+                words.push_back(a64::ldr_x(v, b, 16));
+                words.push_back(a64::ldr_x(a, b, 0));
+                words.push_back(a64::ldr_x(b, b, 8));
+                break;
+            }
+            case SiteKind::X18CondBranch: {
+                const a64::X18Info info = a64::analyze_x18(site.word);
+                a64::X18Scratch scratch;
+                if (!info.uses || !a64::choose_x18_scratch(site.word, info, false, scratch)) {
+                    error = "internal error: cannot pick x18 scratch registers";
+                    return {};
+                }
+                const unsigned b = scratch.block;
+                const unsigned v = scratch.value;
+                words.push_back(a64::stp_pre_index(b, v, 31, -16));
+                words.push_back(a64::mrs_tpidrro_el0(b));
+                words.push_back(a64::and_clear_low_three_bits(b));
+                words.push_back(a64::ldr_x(b, b, a64::kTsdSlot6Offset));
+                words.push_back(a64::ldr_x(v, b, a64::kThreadBlockX18Offset));
+                uint32_t local = 0;
+                if (!a64::rewrite_cond_branch_local(site.word, v, 12, local)) {
+                    error = "internal error: cannot encode x18 conditional branch";
+                    return {};
+                }
+                words.push_back(local);
+                words.push_back(a64::ldp_post_index(b, v, 31, 16));
+                uint32_t back_branch = 0;
+                if (!branch_to(slot.vaddr + 7 * 4, back_target, back_branch)) {
+                    error = "island branch back to the site is out of range";
+                    return {};
+                }
+                words.push_back(back_branch);
+                words.push_back(a64::ldp_post_index(b, v, 31, 16));
+                uint64_t target_runtime = 0;
+                if (!checked_add(kContainerHeaderShift, site.target, target_runtime) ||
+                    target_runtime >= container.size()) {
+                    error = "x18 conditional branch target lies outside the container";
+                    return {};
+                }
+                uint32_t target_branch = 0;
+                if (!branch_to(slot.vaddr + 9 * 4, target_runtime, target_branch)) {
+                    error = "x18 conditional branch target is out of range of its island";
+                    return {};
+                }
+                words.push_back(target_branch);
+                append_back_branch = false;
+                break;
+            }
         }
-        // Final branch back to the instruction after the site.
-        const uint64_t branch_pc = slot.vaddr + (words.size()) * 4;
-        const int64_t to_back = static_cast<int64_t>(back_target - branch_pc);
-        if (!a64::branch_delta_fits(to_back)) {
-            error = "island branch back to the site is out of range";
-            return {};
+        if (append_back_branch) {
+            const uint64_t branch_pc = slot.vaddr + words.size() * 4;
+            uint32_t back_branch = 0;
+            if (!branch_to(branch_pc, back_target, back_branch)) {
+                error = "island branch back to the site is out of range";
+                return {};
+            }
+            words.push_back(back_branch);
         }
-        words.push_back(a64::encode_b(to_back));
         if (words.size() * 4 != slot.size) {
             error = "internal error: island size mismatch";
             return {};
