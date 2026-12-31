@@ -621,6 +621,12 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
     // Instruction scan inside the function ranges.
     uint64_t unsupported_svc = 0;
     uint64_t first_unsupported_svc = 0;
+    uint64_t x18_branch_refusals = 0;
+    uint64_t first_x18_branch_refusal = 0;
+    uint64_t x18_multi_refusals = 0;
+    uint64_t first_x18_multi_refusal = 0;
+    uint64_t x18_tp_refusals = 0;
+    uint64_t first_x18_tp_refusal = 0;
     bool scan_gap_reported = false;
     for (const Range& range : analysis.function_ranges) {
         for (uint64_t vaddr = range.start; vaddr + 4 <= range.end; vaddr += 4) {
@@ -635,28 +641,84 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
                 break;
             }
             const uint32_t word = le32(b, offset);
-            if (a64::uses_x18(word)) {
-                if (analysis.x18_uses == 0) analysis.first_x18 = vaddr;
-                ++analysis.x18_uses;
-            }
             if (a64::is_sve_or_sme(word)) {
                 if (analysis.sve_sme_instructions == 0) analysis.first_sve_sme = vaddr;
                 ++analysis.sve_sme_instructions;
             }
-            if (a64::is_mrs_tpidr_el0(word)) {
+            const bool tp_read = a64::is_mrs_tpidr_el0(word);
+            const bool tp_write = a64::is_msr_tpidr_el0(word);
+            if (a64::uses_x18(word)) {
+                if (analysis.x18_uses == 0) analysis.first_x18 = vaddr;
+                ++analysis.x18_uses;
+                if (tp_read && a64::mrs_register(word) == 18) {
+                    analysis.sites.push_back({vaddr, SiteKind::TpReadX18, 0});
+                    ++analysis.x18_rewrites;
+                } else if (tp_write && a64::msr_register(word) == 18) {
+                    analysis.sites.push_back({vaddr, SiteKind::TpWriteX18, 0});
+                    ++analysis.x18_rewrites;
+                } else {
+                    const a64::X18Info info = a64::analyze_x18(word);
+                    uint64_t target = 0;
+                    const bool bad_cond =
+                        info.cond_branch &&
+                        (!a64::cond_branch_target(vaddr, word, target) ||
+                         !elf.in_executable(target));
+                    if (info.branch || bad_cond || info.multi_register ||
+                        info.unsupported_tp) {
+                        ++analysis.x18_refusals;
+                        if (analysis.first_x18_refusal == 0) {
+                            analysis.first_x18_refusal = vaddr;
+                        }
+                        if (info.branch || bad_cond) {
+                            if (x18_branch_refusals == 0) {
+                                first_x18_branch_refusal = vaddr;
+                            }
+                            ++x18_branch_refusals;
+                        }
+                        if (info.multi_register) {
+                            if (x18_multi_refusals == 0) {
+                                first_x18_multi_refusal = vaddr;
+                            }
+                            ++x18_multi_refusals;
+                        }
+                        if (info.unsupported_tp) {
+                            if (x18_tp_refusals == 0) first_x18_tp_refusal = vaddr;
+                            ++x18_tp_refusals;
+                        }
+                    } else {
+                        Site site;
+                        site.vaddr = vaddr;
+                        site.word = word;
+                        if (info.cond_branch) {
+                            site.kind = SiteKind::X18CondBranch;
+                            site.target = target;
+                        } else {
+                            site.kind = a64::gpr_field_has_value(word, info.field_bits, 31)
+                                            ? SiteKind::X18Big
+                                            : SiteKind::X18Small;
+                        }
+                        analysis.sites.push_back(site);
+                        ++analysis.x18_rewrites;
+                    }
+                }
+            }
+            if (tp_read) {
                 const unsigned reg = a64::mrs_register(word);
                 if (reg == 31) {
                     analysis.sites.push_back({vaddr, SiteKind::NopRead, 31});
                     ++analysis.nop_reads;
-                } else {
+                } else if (reg != 18) {
                     analysis.sites.push_back(
                         {vaddr, SiteKind::TpRead, static_cast<uint8_t>(reg)});
                     ++analysis.tp_reads;
                 }
-            } else if (a64::is_msr_tpidr_el0(word)) {
+            } else if (tp_write) {
                 const unsigned reg = a64::msr_register(word);
-                analysis.sites.push_back({vaddr, SiteKind::TpWrite, static_cast<uint8_t>(reg)});
-                ++analysis.tp_writes;
+                if (reg != 18) {
+                    analysis.sites.push_back(
+                        {vaddr, SiteKind::TpWrite, static_cast<uint8_t>(reg)});
+                    ++analysis.tp_writes;
+                }
             } else if (a64::is_svc(word)) {
                 const unsigned immediate = a64::svc_immediate(word);
                 if (immediate != 0) {
@@ -674,13 +736,19 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
                               std::to_string(unsupported_svc) + " sites, first at " +
                               hex(first_unsupported_svc) + ")");
     }
-    if (analysis.x18_uses != 0) {
-        elf.reasons.push_back(
-            "x18 is reserved on iOS and not rewritten yet (" +
-            std::to_string(analysis.x18_uses) +
-            (analysis.x18_uses == 1 ? " use, first at " : " uses, first at ") +
-            hex(analysis.first_x18) + ")");
-    }
+    auto x18_refusal_reason = [&](const char* what, uint64_t count, uint64_t first) {
+        if (count == 0) return;
+        elf.reasons.push_back(std::string("x18 use in ") + what + " is not rewritten yet (" +
+                              std::to_string(count) +
+                              (count == 1 ? " use, first at " : " uses, first at ") +
+                              hex(first) + ")");
+    };
+    x18_refusal_reason("a branch instruction", x18_branch_refusals,
+                       first_x18_branch_refusal);
+    x18_refusal_reason("a multi-register instruction", x18_multi_refusals,
+                       first_x18_multi_refusal);
+    x18_refusal_reason("an unsupported thread-pointer instruction", x18_tp_refusals,
+                       first_x18_tp_refusal);
     if (analysis.sve_sme_instructions != 0) {
         elf.reasons.push_back(
             "SVE/SME instructions are not supported on the iPhone 11 (A13) (" +
