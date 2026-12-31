@@ -1,8 +1,9 @@
 # Container format (v0)
 
 Status: implemented by `tools/converter` (milestone 1, step 1). The loader
-that maps the container and fills the syscall slot comes next; this file is
-the contract between the converter and the loader.
+that maps the container, sets up the per-thread block and fills the syscall
+slot comes next; this file is the contract between the converter and the
+loader.
 
 ## Mach-O dylib
 
@@ -63,31 +64,111 @@ page_down(guest_vaddr)`).
 Before any guest code runs, the loader writes the absolute address of its
 syscall helper into the 8-byte syscall slot (`image_base + slot address`).
 
+## Per-thread block and TSD slot 6
+
+On Darwin arm64, `TPIDRRO_EL0` with its low three bits cleared points to the
+TSD array. Slots 0..8 are reserved; slot 6 (offset 48) is left unused by
+libSystem (reserved for Windows/WINE compatibility in Apple's headers).
+Peakarium's runtime owns slot 6. Slot 6 holds a **pointer to a per-thread
+block**, not the guest thread pointer itself.
+
+The runtime allocates one block per thread that runs guest code, 16-byte
+aligned and at least 1024 bytes, stores its address in TSD slot 6, and
+initializes the block before running guest code:
+
+| Block offset | Size | Field |
+| --- | --- | --- |
+| 0 | 8 | guest thread pointer (Linux `TPIDR_EL0`), initially 0 |
+| 8 | 8 | guest `x18`, initially 0 |
+| 16 | 8 | save stack top, initially `block + 1024` |
+| 24 | 1000 | save area (big `x18` islands grow down from offset 16) |
+
+The guest `x18` is not kept in the Apple-reserved `x18` register: islands load
+it from offset 8 before an instruction and store it back after. The save stack
+top is updated by big `x18` islands (`sub`/`add` 32 per active island) so nested
+uses on the same thread do not collide. The runtime carries these blocks across
+thread creation; the loader sets TSD slot 6 for every guest thread.
+
 ## Site rewrites and islands
 
-A rewritten site becomes `B island` in place. Every island ends with
-`B site+4`, so execution resumes at the instruction after the site. Nothing
-else moves: PC-relative literals, ADRP pages and branches inside the function
-stay valid.
+A rewritten site becomes `B island` in place. Unless noted, every island ends
+with `B site+4`, so execution resumes at the instruction after the site.
+Nothing else moves: PC-relative literals, ADRP pages and branches inside the
+function stay valid.
 
 | Original instruction | Island |
 | --- | --- |
-| `mrs xN, TPIDR_EL0` (N != 31) | `mrs xN, TPIDRRO_EL0` ; `and xN, xN, #~7` ; `ldr xN, [xN, #48]` ; `b site+4` |
+| `mrs xN, TPIDR_EL0` (N != 18, 31) | `mrs xN, TPIDRRO_EL0` ; `and xN, xN, #~7` ; `ldr xN, [xN, #48]` ; `ldr xN, [xN, #0]` ; `b site+4` |
 | `mrs xzr, TPIDR_EL0` | site becomes `nop`, no island |
-| `msr TPIDR_EL0, xN` | `stp x16, x17, [sp, #-16]!` ; `mov x16, xN` ; `mrs x17, TPIDRRO_EL0` ; `and x17, x17, #~7` ; `str x16, [x17, #48]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
+| `msr TPIDR_EL0, xN` (N != 18) | `stp x16, x17, [sp, #-16]!` ; `mov x16, xN` ; `mrs x17, TPIDRRO_EL0` ; `and x17, x17, #~7` ; `ldr x17, [x17, #48]` ; `str x16, [x17, #0]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
+| `mrs x18, TPIDR_EL0` | `stp x16, x17, [sp, #-16]!` ; `mrs x16, TPIDRRO_EL0` ; `and x16, x16, #~7` ; `ldr x16, [x16, #48]` ; `ldr x17, [x16, #0]` ; `str x17, [x16, #8]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
+| `msr TPIDR_EL0, x18` | `stp x16, x17, [sp, #-16]!` ; `mrs x16, TPIDRRO_EL0` ; `and x16, x16, #~7` ; `ldr x16, [x16, #48]` ; `ldr x17, [x16, #8]` ; `str x17, [x16, #0]` ; `ldp x16, x17, [sp], #16` ; `b site+4` |
 | `svc #0` | `stp x16, x30, [sp, #-16]!` ; `adrp x16, slot page` ; `ldr x16, [x16, #slot offset]` ; `blr x16` ; `ldp x16, x30, [sp], #16` ; `b site+4` |
+| any other baseline A64 `x18` use with no GPR field 31 | small `x18` island (9 instructions, 36 bytes; below) |
+| any other baseline A64 `x18` use with a GPR field 31 | big `x18` island (22 instructions, 88 bytes; below) |
+| `cbz`/`cbnz`/`tbz`/`tbnz` testing `x18` | conditional `x18` island (10 instructions, 40 bytes; below) |
 
-Islands are 16, 28 or 24 bytes long (4, 7 or 6 instructions). They are packed
-in site order in `__PEAKARIUM_TEXT`. The site branch and the branch back are
-`B` instructions with a ±128 MiB range; the converter refuses a site when the
-range does not fit.
+Islands are 20, 32, 24, 36, 88 or 40 bytes long (5, 8, 6, 9, 22 or 10
+instructions). They are packed in site order in `__PEAKARIUM_TEXT`. The site
+branch and each returned branch are `B` instructions with a ±128 MiB range;
+the converter refuses a site when the range does not fit.
+
+### Small and big `x18` islands
+
+Scratch registers `B`/`V` (small) and `A`/`B`/`V` (big) are chosen from
+`x16, x17, x15, ..., x0`, skipping `x18`, `x31` and every GPR field value of the
+rewritten instruction. In the instruction encoding, every GPR field that holds
+`x18` is replaced by `V`; all other bits stay identical. For `adr`, `adrp` and
+`ldr` literal, the PC-relative immediate is also adjusted from the site
+address to the island address so the target address is unchanged; conversion
+fails if the new immediate does not fit.
+
+Small island (instruction has no GPR field equal to 31; it cannot touch SP):
+
+`stp B, V, [sp, #-16]!` ; `mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ;
+`ldr B, [B, #48]` ; `ldr V, [B, #8]` ; *rewritten instruction* ;
+`str V, [B, #8]` ; `ldp B, V, [sp], #16` ; `b site+4`
+
+Big island (instruction has a GPR field equal to 31, which may mean SP or
+XZR). It needs the guest SP unchanged while the instruction runs:
+
+`stp A, B, [sp, #-512]!` ; `mrs A, TPIDRRO_EL0` ; `and A, A, #~7` ;
+`ldr A, [A, #48]` ; `ldr B, [A, #16]` ; `sub B, B, #32` ; `str B, [A, #16]` ;
+`str V, [B, #16]` ; `ldr V, [sp, #0]` ; `str V, [B, #0]` ;
+`ldr V, [sp, #8]` ; `str V, [B, #8]` ; `add sp, sp, #512` ;
+`ldr V, [A, #8]` ; *rewritten instruction* ; `str V, [A, #8]` ;
+`add V, B, #32` ; `str V, [A, #16]` ; `ldr V, [B, #16]` ;
+`ldr A, [B, #0]` ; `ldr B, [B, #8]` ; `b site+4`
+
+The 32-byte block chunk holds the original `A`, `B`, `V` values; the block save
+top is restored before the branch back. The setup temporarily writes 16 bytes
+at `SP - 512`; the AArch64 ABI has no red zone, so normal code does not rely on
+memory below SP. Note that `ldr`/`stp` with a 31 field uses big islands even
+when the encoding means XZR (for example `mov x0, x18`), which is correct but
+uses more bytes.
+
+### Conditional `x18` branch island
+
+For `cbz`, `cbnz`, `tbz` and `tbnz` testing `x18`, with scratch `B`/`V`:
+
+`stp B, V, [sp, #-16]!` ; `mrs B, TPIDRRO_EL0` ; `and B, B, #~7` ;
+`ldr B, [B, #48]` ; `ldr V, [B, #8]` ; *same branch testing V, local offset
++12* ; `ldp B, V, [sp], #16` ; `b site+4` ; `ldp B, V, [sp], #16` ;
+`b target+0x4000`
+
+The rewritten branch keeps its condition, width and bit number, replaces `Rt`
+with `V`, and branches to the second restore stub 12 bytes later when taken.
+Both paths restore `B` and `V` and the SP; the taken path then branches to the
+guest target (the converter checks that the guest target is inside the
+container and in `B` range of the island). No flags are modified by the
+island.
 
 Why offset 48: on Darwin arm64, `TPIDRRO_EL0` with its low three bits cleared
 points to the TSD array. Slots 0..8 are reserved; slot 6 (offset 48) is left
-unused by libSystem (reserved for Windows/WINE compatibility in Apple's
-headers). Peakarium's runtime owns slot 6 for the guest thread pointer. The
-`and #~7` matches older XNU, which stored the CPU number in the low bits; the
-array is 16-byte aligned on newer systems, so the mask is harmless there.
+unused by libSystem. Peakarium's runtime owns slot 6 for the per-thread block
+pointer. The `and #~7` matches older XNU, which stored the CPU number in the
+low bits; the array is 16-byte aligned on newer systems, so the mask is
+harmless there.
 
 Syscall helper contract: the island calls it with `blr x16`. It receives the
 guest Linux syscall registers unchanged (`x8` number, `x0..x5` arguments) and
@@ -96,20 +177,17 @@ returns the result or `-errno` in `x0`. It must preserve every other register
 island saves x16 and LR (x30) because `blr` overwrites x30, and it does not
 touch the flags.
 
-The runtime also owns the guest thread pointer slot: it initializes TSD slot
-6 for every thread that runs guest code and keeps the value across thread
-creation.
-
 ## Not covered yet
 
-- `x18` uses are detected and refused in v0, not rewritten yet: any baseline
-  A64 instruction that names `x18` in a general-purpose register field makes
-  the converter refuse the library (reason gives the count and the first
-  address), and no container is written. SVE and SME encodings are not
+- `x18` uses in control-flow branch instructions (`br`/`blr`/`ret`/`braa`...,
+  compare-and-branch register forms), instructions with implicit register pairs
+  or lists (`casp`, `rcwcasp`, `st64b`/`ld64b`/`st64bv`/`st64bv0` whose
+  eight-register block covers `x18`) and `TPIDRRO_EL0` accesses through `x18`
+  are refused with count and first address; no container is written for them. SVE and SME encodings are not
   decoded; any instruction in those encoding spaces is refused because the
-  iPhone 11 A13 does not implement SVE/SME, which also stops SVE/SME code
-  that uses `x18`. The word-level scan can also refuse a literal-pool word
-  that happens to decode as an `x18` use or an SVE/SME instruction.
+  iPhone 11 A13 does not implement SVE/SME, which also stops SVE/SME code that
+  uses `x18`. The word-level scan can also refuse a literal-pool word that
+  happens to decode as an `x18` use or an SVE/SME instruction.
 - Guest relocations are not applied by the converter; the loader applies them
   to data pages only.
 - The container is unsigned; the milestone 1 signing gate decides how it is
