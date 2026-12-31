@@ -36,7 +36,7 @@
     <rect x="266" y="150" width="252" height="72" rx="9" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
     <text x="282" y="174" font-size="13.5" font-weight="700">Peakarium build tool</text>
     <text x="282" y="192" font-size="9.8" fill="#555555">inspect · plan · convert · stage · package</text>
-    <text x="282" y="209" font-size="9.6" fill="#555555" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium build · planned</text>
+    <text x="282" y="209" font-size="9.6" fill="#555555" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">peakarium build · v0</text>
 
     <line x1="518" y1="186" x2="552" y2="186" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
 
