@@ -1,6 +1,6 @@
 CXX ?= c++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Werror
-SRCS := src/elf.cpp src/macho.cpp
+SRCS := src/elf.cpp src/macho.cpp src/x18.cpp
 HEADERS := src/converter.hpp src/a64.hpp
 
 all: build/peakarium-converter
