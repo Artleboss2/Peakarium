@@ -30,11 +30,15 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 - `Sources/PeakariumCore`: platform-independent model and rules.
 - `Support`: `Info.plist`, app icon.
 - `tools/peakarium`: Python 3 build-time CLI (standard library only).
-- `docs`: product, architecture, roadmap, building guide, manifest schema.
+- `tools/converter`: native C++20 build-time converter (ELF arm64 to Mach-O
+  dylib containers), built with `make`; no external dependencies.
+- `docs`: product, architecture, roadmap, building guide, manifest schema,
+  container format.
 
 ## Checks
 
 - `python3 -m unittest discover -s tools/peakarium/tests -t tools/peakarium`
+- `make -C tools/converter test`
 - On a Mac with Xcode and xtool: `xtool dev build --ipa --configuration release`
 - `swift test` on macOS for `PeakariumCore`.
 
