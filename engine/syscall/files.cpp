@@ -1061,6 +1061,165 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         return static_cast<std::int64_t>(cwd.size() + 1);
     }
 
+    if (number == linux_abi::kSysReadlinkat) {
+        const int dirfd = static_cast<std::int32_t>(args[0]);
+        const std::uint64_t path_address = args[1];
+        const std::uint64_t buffer_address = args[2];
+        // The kernel takes bufsiz as a signed 32-bit int; zero or negative
+        // values (and values whose low 32 bits are) are EINVAL.
+        const std::uint32_t raw_buffer_size = static_cast<std::uint32_t>(args[3] & 0xffffffffULL);
+        if (raw_buffer_size == 0 || raw_buffer_size > 0x7fffffffU) {
+            return -linux_abi::kEinval;
+        }
+        const std::uint64_t buffer_size = raw_buffer_size;
+        std::string raw;
+        std::int64_t error = read_path_arg(dirfd, path_address, raw);
+        if (error != 0) return error;
+        if (raw.empty()) return -linux_abi::kEnoent;
+
+        std::string base;
+        if (raw[0] == '/') {
+            base = "/";
+        } else {
+            error = base_for_dirfd(*this, dirfd, base);
+            if (error != 0) return error;
+        }
+        std::string combined = base.empty() ? "/" : base;
+        if (combined.back() != '/') combined.push_back('/');
+        combined += raw;
+        if (combined.size() >= linux_abi::kPathMax) return -linux_abi::kEnametoolong;
+
+        // Walk the path without collapsing a suffix after /proc/self/cwd or
+        // /proc/self/fd/<n>: a trailing slash, "." or ".." must resolve like
+        // Linux (EINVAL for a directory, ENOTDIR for a file).
+        auto synthetic_link_kind = [](const std::vector<std::string>& parts) -> int {
+            if (parts.size() == 3 && parts[0] == "proc" && parts[1] == "self" &&
+                parts[2] == "cwd") {
+                return 1;
+            }
+            if (parts.size() == 4 && parts[0] == "proc" && parts[1] == "self" &&
+                parts[2] == "fd") {
+                return 2;
+            }
+            return 0;
+        };
+        const bool trailing_slash = combined.back() == '/';
+        std::vector<std::string> stack;
+        std::vector<std::string> suffix;
+        bool collecting_suffix = false;
+        std::size_t cursor = 0;
+        while (cursor < combined.size()) {
+            const std::size_t slash = combined.find('/', cursor);
+            const std::size_t end = slash == std::string::npos ? combined.size() : slash;
+            const std::string component = combined.substr(cursor, end - cursor);
+            cursor = end == combined.size() ? combined.size() : end + 1;
+            if (component.empty()) continue;
+            if (!collecting_suffix && synthetic_link_kind(stack) != 0) {
+                collecting_suffix = true;
+            }
+            if (collecting_suffix) {
+                suffix.push_back(component);
+                continue;
+            }
+            if (component == ".") continue;
+            if (component == "..") {
+                const bool at_package =
+                    stack.size() == 3 && stack[0] == "data" && stack[1] == "data";
+                const bool at_system = stack.size() == 1 && stack[0] == "system";
+                const bool at_dev = stack.size() == 1 && stack[0] == "dev";
+                const bool at_data_data =
+                    stack.size() == 2 && stack[0] == "data" && stack[1] == "data";
+                if (at_package || at_system || at_dev || at_data_data) {
+                    return -linux_abi::kEacces;
+                }
+                if (!stack.empty()) stack.pop_back();
+                continue;
+            }
+            if (component.size() > 255) return -linux_abi::kEnametoolong;
+            stack.push_back(component);
+        }
+
+        const int link_kind = synthetic_link_kind(stack);
+        if (link_kind == 0) {
+            ResolvedPath resolved;
+            error = resolve_path(*this, dirfd, raw, true, resolved);
+            if (error != 0) return error;
+            if (!resolved.host_exists) return -linux_abi::kEnoent;
+            if (resolved.host_is_symlink) return -linux_abi::kEnosys;
+            return -linux_abi::kEinval;
+        }
+
+        std::string target;
+        bool target_is_directory = false;
+        if (link_kind == 1) {
+            target = cwd;
+            target_is_directory = true;
+        } else {
+            const std::string& digits = stack[3];
+            std::uint64_t fd_value = 0;
+            for (char c : digits) {
+                if (c < '0' || c > '9') return -linux_abi::kEnoent;
+                fd_value = fd_value * 10 + static_cast<std::uint64_t>(c - '0');
+                if (fd_value > static_cast<std::uint64_t>(INT_MAX)) {
+                    return -linux_abi::kEnoent;
+                }
+            }
+            const int fd = static_cast<int>(fd_value);
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto iterator = fds.find(fd);
+            if (iterator == fds.end()) return -linux_abi::kEnoent;
+            target = iterator->second->virtual_path;
+            target_is_directory = iterator->second->kind == OpenFile::Kind::Directory;
+            if (target.empty()) {
+                if (fd == 0) {
+                    target = "/dev/stdin";
+                } else if (fd == 1) {
+                    target = "/dev/stdout";
+                } else if (fd == 2) {
+                    target = "/dev/stderr";
+                } else {
+                    target = "/dev/null";
+                }
+            }
+        }
+        if (target.empty()) return -linux_abi::kEnoent;
+        const auto write_target = [&]() -> std::int64_t {
+            const std::uint64_t count = std::min<std::uint64_t>(
+                static_cast<std::uint64_t>(target.size()), buffer_size);
+            if (count > 0) {
+                const std::int64_t write_error = write_guest_bytes(
+                    buffer_address, target.data(), static_cast<std::size_t>(count));
+                if (write_error != 0) return write_error;
+            }
+            return static_cast<std::int64_t>(count);
+        };
+        if (suffix.empty() && !trailing_slash) return write_target();
+        if (!target_is_directory) return -linux_abi::kEnotdir;
+        if (trailing_slash && suffix.empty()) return -linux_abi::kEinval;
+        bool only_dots = true;
+        for (const std::string& component : suffix) {
+            if (component != "." && component != "..") {
+                only_dots = false;
+                break;
+            }
+        }
+        if (only_dots) return -linux_abi::kEinval;
+
+        // Resolve the suffix against the directory the synthetic link points
+        // to, using the normal guest path rules.
+        std::string actual = target;
+        for (const std::string& component : suffix) {
+            if (actual.empty() || actual.back() != '/') actual.push_back('/');
+            actual += component;
+        }
+        ResolvedPath resolved;
+        error = resolve_path(*this, static_cast<int>(linux_abi::kAtFdcwd), actual, true, resolved);
+        if (error != 0) return error;
+        if (!resolved.host_exists) return -linux_abi::kEnoent;
+        if (resolved.host_is_symlink) return -linux_abi::kEnosys;
+        return -linux_abi::kEinval;
+    }
+
     if (number == linux_abi::kSysMemfdCreate) {
         std::string name;
         std::int64_t error = read_guest_cstring(args[0], name);
