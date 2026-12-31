@@ -753,7 +753,7 @@
       <div class="overview-head">
         <div>
           <p class="eyebrow">Vue d’ensemble</p>
-          <h2 id="overviewTitle">Cinq états, un seul écran d’accueil</h2>
+          <h2 id="overviewTitle">Neuf états, un seul écran d’accueil</h2>
         </div>
         <div class="overview-tools">
           <p class="section-lede">Clique sur un écran pour l’agrandir et vérifier chaque texte.</p>
@@ -774,10 +774,9 @@
         <p>Active <strong>Repères de mise en page</strong> pour afficher les zones.</p>
       </article>
       <article class="review-card">
-        <h3>Les cinq états</h3>
-        <p><strong>Base</strong> sans manifeste, <strong>Gate OK</strong> et <strong>Gate échec</strong> pour le test signing-gate, <strong>Prête</strong> avec un manifeste valide, <strong>Incompatible</strong> avec une raison de refus.</p>
+        <h3>Les neuf états</h3>
+        <p>Les neuf combinaisons de <code>HomeView</code> : trois états de lancement (<strong>Aucune application</strong>, <strong>Prête</strong>, <strong>Incompatible</strong>) × trois cas signing gate (absent, chargé, échec).</p>
         <p>Textes et couleurs viennent directement du code SwiftUI actuel. Le badge <strong>Jalon 0</strong> reste fixe dans <code>HomeView</code>, même quand une application est prête.</p>
-        <p><code>HomeView</code> accepte aussi une ligne signing gate avec <strong>Prête</strong> ou <strong>Incompatible</strong> ; ces quatre combinaisons rares ne sont pas affichées ici.</p>
       </article>
       <article class="review-card">
         <h3>Pas encore dans l’écran</h3>
@@ -905,29 +904,29 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
     </div>
     <div class="focus-content">
       <div class="focus-phone" id="focusPhoneSlot" aria-hidden="true"></div>
-      <div class="focus-panel">
-      <p class="eyebrow">Écran agrandi · iPhone 11</p>
-      <h2 id="focusHeading">Aperçu</h2>
-      <p class="focus-sub" id="focusSub"></p>
-      <div class="focus-tabs" id="focusTabs" role="tablist" aria-label="Choisir un état"></div>
-      <div class="focus-card">
-        <div class="focus-card-head">
-          <span class="status-pill"><span class="dot"></span><span id="focusStatus"></span></span>
+      <div class="focus-panel" id="focusPanel" role="tabpanel" aria-labelledby="tab-base">
+        <p class="eyebrow">Écran agrandi · iPhone 11</p>
+        <h2 id="focusHeading">Aperçu</h2>
+        <p class="focus-sub" id="focusSub"></p>
+        <div class="focus-tabs" id="focusTabs" role="tablist" aria-label="Choisir un état"></div>
+        <div class="focus-card">
+          <div class="focus-card-head">
+            <span class="status-pill"><span class="dot"></span><span id="focusStatus"></span></span>
+          </div>
+          <div class="focus-field">
+            <p class="focus-label">Titre</p>
+            <p class="focus-value headline-value" id="focusHeadline"></p>
+          </div>
+          <div class="focus-field">
+            <p class="focus-label">Détail</p>
+            <p class="focus-value" id="focusDetail"></p>
+          </div>
+          <div class="focus-gate-box" id="focusGateBox">
+            <p class="focus-label">Signing gate</p>
+            <p class="focus-gate-text" id="focusGate"></p>
+          </div>
         </div>
-        <div class="focus-field">
-          <p class="focus-label">Titre</p>
-          <p class="focus-value headline-value" id="focusHeadline"></p>
-        </div>
-        <div class="focus-field">
-          <p class="focus-label">Détail</p>
-          <p class="focus-value" id="focusDetail"></p>
-        </div>
-        <div class="focus-gate-box" id="focusGateBox">
-          <p class="focus-label">Signing gate</p>
-          <p class="focus-gate-text" id="focusGate"></p>
-        </div>
-      </div>
-      <p class="focus-note" id="focusNote"></p>
+        <p class="focus-note" id="focusNote"></p>
         <div class="focus-tools">
           <label class="toggle">
             <input type="checkbox" data-guides>
@@ -947,68 +946,135 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
       <path d="M29.2 20.9c.9-1.8 3.4-1.8 4.3 0l9.2 18.1c.8 1.6-.4 3.4-2.2 3.4H22.2c-1.8 0-3-1.8-2.2-3.4l9.2-18.1Z" opacity=".9"/>
     </svg>`;
 
-  const STATES = [
+  const COLORS = { amber: "#FFAD4D", green: "#38E6A8", red: "#FF736B" };
+
+  const LAUNCH = {
+    noApplication: {
+      status: "En attente",
+      color: COLORS.amber,
+      headline: "Aucune application embarquée",
+      detail: "Construis une IPA avec ton APK pour la remplir. Le moteur arrive au jalon 1.",
+      expr: "LaunchState.noApplication"
+    },
+    ready: {
+      status: "Prêt",
+      color: COLORS.green,
+      headline: "Example Game",
+      detail: "com.example.game · 1.2.3 (7) · arm64-v8a",
+      expr: "LaunchState.ready(EmbeddedApp)"
+    },
+    incompatible: {
+      status: "Incompatible",
+      color: COLORS.red,
+      headline: "Cette application ne peut pas démarrer",
+      detail: "L’application n’a pas de code arm64-v8a.",
+      expr: "LaunchState.incompatible(reason:)"
+    }
+  };
+
+  const GATES = {
+    none: null,
+    loaded: { loaded: true, color: COLORS.green, message: "Conteneur chargé depuis Frameworks/" },
+    failed: {
+      loaded: false,
+      color: COLORS.red,
+      message: "Chargement refusé — dlopen(Frameworks/libprobe.dylib, 0x0005): tried: 'Frameworks/libprobe.dylib' (code signature invalid)"
+    }
+  };
+
+  const STATE_SPECS = [
     {
       id: "base",
       tab: "Base",
       sub: "Aucune application",
-      status: "En attente",
-      color: "#FFAD4D",
-      headline: "Aucune application embarquée",
-      detail: "Construis une IPA avec ton APK pour la remplir. Le moteur arrive au jalon 1.",
-      gate: null,
-      expr: "LaunchState.noApplication",
+      launch: "noApplication",
+      gate: "none",
       note: "Écran de l’IPA de base : le bundle ne contient aucun fichier peakarium.json. C’est l’état actuel d’un build sans APK embarqué."
     },
     {
       id: "gateOk",
       tab: "Gate OK",
       sub: "Conteneur chargé",
-      status: "En attente",
-      color: "#FFAD4D",
-      headline: "Aucune application embarquée",
-      detail: "Construis une IPA avec ton APK pour la remplir. Le moteur arrive au jalon 1.",
-      gate: { loaded: true, message: "Conteneur chargé depuis Frameworks/" },
-      expr: "LaunchState.noApplication + SigningGateResult.loaded",
+      launch: "noApplication",
+      gate: "loaded",
       note: "Écran du test signing-gate : dyld a chargé Frameworks/libprobe.dylib. La ligne Signing gate apparaît sous le détail, sans modifier le reste de la carte."
     },
     {
       id: "gateFail",
       tab: "Gate échec",
       sub: "Chargement refusé",
-      status: "En attente",
-      color: "#FFAD4D",
-      headline: "Aucune application embarquée",
-      detail: "Construis une IPA avec ton APK pour la remplir. Le moteur arrive au jalon 1.",
-      gate: { loaded: false, message: "Chargement refusé — dlopen(Frameworks/libprobe.dylib, 0x0005): tried: 'Frameworks/libprobe.dylib' (code signature invalid)" },
-      expr: "LaunchState.noApplication + SigningGateResult.failed(message)",
+      launch: "noApplication",
+      gate: "failed",
       note: "Même écran quand dyld refuse le conteneur : la ligne passe en rouge et affiche le message d’erreur renvoyé par dlopen. Le message long est un exemple (le texte réel dépend de l’erreur) et montre le retour à la ligne automatique."
     },
     {
       id: "ready",
       tab: "Prête",
       sub: "Application embarquée",
-      status: "Prêt",
-      color: "#38E6A8",
-      headline: "Example Game",
-      detail: "com.example.game · 1.2.3 (7) · arm64-v8a",
-      gate: null,
-      expr: "LaunchState.ready(EmbeddedApp)",
+      launch: "ready",
+      gate: "none",
       note: "Manifeste valide : schemaVersion 1, libraries non vide et arm64-v8a présent. Le titre affiche le label de l’APK ; le détail affiche le package, la version et l’ABI."
+    },
+    {
+      id: "readyGateOk",
+      tab: "Prête · Gate OK",
+      sub: "Application prête, conteneur chargé",
+      launch: "ready",
+      gate: "loaded",
+      note: "Application prête avec le conteneur de test chargé : le titre et la version viennent du manifeste, la ligne verte du gate s’ajoute sous le détail."
+    },
+    {
+      id: "readyGateFail",
+      tab: "Prête · Gate échec",
+      sub: "Application prête, chargement refusé",
+      launch: "ready",
+      gate: "failed",
+      note: "Application prête avec un gate en échec : la ligne rouge s’ajoute sous le détail. Le message d’erreur long teste aussi le retour à la ligne dans une carte déjà remplie."
     },
     {
       id: "incompatible",
       tab: "Incompatible",
       sub: "Manifeste refusé",
-      status: "Incompatible",
-      color: "#FF736B",
-      headline: "Cette application ne peut pas démarrer",
-      detail: "L’application n’a pas de code arm64-v8a.",
-      gate: null,
-      expr: "LaunchState.incompatible(reason:)",
+      launch: "incompatible",
+      gate: "none",
       note: "Exemple de refus produit par LaunchState.decode : le manifeste existe mais ne contient pas arm64-v8a. Le titre et la raison viennent des chaînes exactes de LaunchManifest.swift."
+    },
+    {
+      id: "incompatibleGateOk",
+      tab: "Incompatible · Gate OK",
+      sub: "Manifeste refusé, conteneur chargé",
+      launch: "incompatible",
+      gate: "loaded",
+      note: "Manifeste refusé avec conteneur chargé : la raison du refus s’affiche sous le titre, puis la ligne verte du gate."
+    },
+    {
+      id: "incompatibleGateFail",
+      tab: "Incompatible · Gate échec",
+      sub: "Manifeste refusé, chargement refusé",
+      launch: "incompatible",
+      gate: "failed",
+      note: "Manifeste refusé avec chargement refusé : la raison du refus et l’erreur du gate s’affichent l’une sous l’autre."
     }
   ];
+
+  const STATES = STATE_SPECS.map((spec) => {
+    const launch = LAUNCH[spec.launch];
+    const gate = GATES[spec.gate];
+    return {
+      id: spec.id,
+      tab: spec.tab,
+      sub: spec.sub,
+      status: launch.status,
+      color: launch.color,
+      headline: launch.headline,
+      detail: launch.detail,
+      gate,
+      expr: gate
+        ? `${launch.expr} + SigningGateResult.${gate.loaded ? "loaded" : "failed(message)"}`
+        : launch.expr,
+      note: spec.note
+    };
+  });
 
   const stateById = new Map(STATES.map((state) => [state.id, state]));
   const gallery = document.getElementById("gallery");
@@ -1023,6 +1089,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
   const focusNote = document.getElementById("focusNote");
   const focusHeading = document.getElementById("focusHeading");
   const focusSub = document.getElementById("focusSub");
+  const focusPanel = document.getElementById("focusPanel");
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, (char) => ({
@@ -1031,7 +1098,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
   }
 
   function phoneMarkup(state) {
-    const gateColor = state.gate ? (state.gate.loaded ? "#38E6A8" : "#FF736B") : null;
+    const gateColor = state.gate ? state.gate.color : null;
     const gate = state.gate
       ? `<div class="gate-row"><span class="gate-dot"></span><div class="gate-text"><div class="gate-label">Signing gate</div><div class="gate-message">${escapeHtml(state.gate.message)}</div></div></div>`
       : "";
@@ -1121,8 +1188,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
     const button = document.createElement("button");
     button.type = "button";
     button.className = "tab-btn";
+    button.id = `tab-${state.id}`;
     button.setAttribute("role", "tab");
-    button.setAttribute("aria-controls", "focusPhoneSlot");
+    button.setAttribute("aria-controls", "focusPanel");
     button.dataset.focusState = state.id;
     button.style.setProperty("--status", state.color);
     button.innerHTML = `<span class="state-dot"></span>${escapeHtml(state.tab)}`;
@@ -1151,9 +1219,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.</pre>
   function renderFocus(stateId) {
     const state = stateById.get(stateId) || STATES[0];
     currentStateId = state.id;
-    const gateColor = state.gate ? (state.gate.loaded ? "#38E6A8" : "#FF736B") : null;
+    const gateColor = state.gate ? state.gate.color : null;
 
     focusPhoneSlot.replaceChildren(createPhone(state));
+    focusPanel.setAttribute("aria-labelledby", `tab-${state.id}`);
 
     for (const button of focusTabs.querySelectorAll("[data-focus-state]")) {
       const active = button.dataset.focusState === state.id;
