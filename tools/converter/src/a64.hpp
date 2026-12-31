@@ -28,8 +28,17 @@ inline unsigned svc_immediate(uint32_t word) { return (word >> 5) & 0xFFFFU; }
 
 // True when the instruction reads or writes x18 as a general-purpose register.
 // Apple reserves x18 on iOS; baseline A64 encodings are decoded, SVE and SME
-// are not. Encodings that are unallocated may still report true.
+// are not (see is_sve_or_sme). Encodings that are unallocated may still report
+// true.
 bool uses_x18(uint32_t word);
+
+// True for an instruction word in the SVE (bits 28:25 = 0010) or SME (group
+// 0000 with bit 31 set) encoding space. The A13 does not implement SVE or SME;
+// the converter refuses such words instead of decoding their operands.
+inline bool is_sve_or_sme(uint32_t word) {
+    const unsigned group = (word >> 25) & 0xFu;
+    return group == 0x2u || (group == 0x0u && (word >> 31) != 0u);
+}
 inline unsigned mrs_register(uint32_t word) { return word & 31U; }
 inline unsigned msr_register(uint32_t word) { return word & 31U; }
 
