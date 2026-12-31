@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">Container metadata layout</title>
+  <desc id="desc">The PKRMACH1 header is 32 bytes with magic, version, descriptor count, guest bias and syscall slot address. N 32-byte guest descriptors follow, then 0 to 7 bytes of padding and an 8-byte syscall slot. Each descriptor holds guest_vaddr, guest_memsz, elf_flags, reserved and container_vmaddr.</desc>
+  <rect width="1200" height="560" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">Metadata in __PEAKARIUM_DATA</text>
+    <text x="48" y="84" font-size="14" fill="#555555">Little-endian header, 32-byte guest descriptors, and an 8-byte syscall slot aligned to 8 bytes.</text>
+
+    <!-- Legend -->
+    <rect x="612" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="633" y="53" font-size="12" fill="#333333">Header field</text>
+    <rect x="764" y="42" width="13" height="13" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="785" y="53" font-size="12" fill="#333333">Guest descriptor</text>
+    <rect x="946" y="42" width="13" height="13" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="967" y="53" font-size="12" fill="#333333">Padding</text>
+    <rect x="1054" y="42" width="13" height="13" fill="#0B0B0B"/>
+    <text x="1075" y="53" font-size="12" fill="#333333">Syscall slot</text>
+
+    <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Header bar: 32 bytes mapped proportionally over 1104 px -->
+    <rect x="48" y="142" width="1104" height="60" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <line x1="324" y1="142" x2="324" y2="202" stroke="#0B0B0B" stroke-width="1.2"/>
+    <line x1="462" y1="142" x2="462" y2="202" stroke="#0B0B0B" stroke-width="1.2"/>
+    <line x1="600" y1="142" x2="600" y2="202" stroke="#0B0B0B" stroke-width="1.2"/>
+    <line x1="876" y1="142" x2="876" y2="202" stroke="#0B0B0B" stroke-width="1.2"/>
+
+    <text x="62" y="165" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">MAGIC · 8 B</text>
+    <text x="62" y="188" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PKRMACH1</text>
+
+    <text x="338" y="165" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">VERSION · 4 B</text>
+    <text x="338" y="188" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">1</text>
+
+    <text x="476" y="165" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">COUNT · 4 B</text>
+    <text x="476" y="188" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">N</text>
+
+    <text x="614" y="165" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">GUEST BIAS OFFSET · 8 B</text>
+    <text x="614" y="188" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">0x4000</text>
+
+    <text x="890" y="165" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">SYSCALL SLOT ADDRESS · 8 B</text>
+    <text x="890" y="188" font-size="12" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">container address</text>
+
+    <!-- Byte offsets -->
+    <g font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace" font-size="10.2" fill="#555555">
+      <text x="48" y="222" text-anchor="start">offset 0</text>
+      <text x="324" y="222" text-anchor="middle">8</text>
+      <text x="462" y="222" text-anchor="middle">12</text>
+      <text x="600" y="222" text-anchor="middle">16</text>
+      <text x="876" y="222" text-anchor="middle">24</text>
+      <text x="1152" y="222" text-anchor="end">32</text>
+    </g>
+
+    <!-- Guest descriptor cards -->
+    <text x="48" y="256" font-size="11.5" font-weight="700" letter-spacing="1.1">GUEST DESCRIPTORS · N × 32 B</text>
+
+    <rect x="48" y="266" width="154" height="70" rx="8" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="62" y="286" font-size="9.4" font-weight="700" fill="#666666" letter-spacing="0.6">DESCRIPTOR 0</text>
+    <text x="62" y="310" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">32 B</text>
+    <text x="62" y="327" font-size="9.6" fill="#555555">one ELF PT_LOAD</text>
+
+    <rect x="214" y="266" width="154" height="70" rx="8" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="228" y="286" font-size="9.4" font-weight="700" fill="#666666" letter-spacing="0.6">DESCRIPTOR 1</text>
+    <text x="228" y="310" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">32 B</text>
+    <text x="228" y="327" font-size="9.6" fill="#555555">one ELF PT_LOAD</text>
+
+    <text x="408" y="307" font-size="18" font-weight="700" fill="#666666" text-anchor="middle">…</text>
+
+    <rect x="448" y="266" width="154" height="70" rx="8" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="462" y="286" font-size="9.4" font-weight="700" fill="#666666" letter-spacing="0.6">DESCRIPTOR N − 1</text>
+    <text x="462" y="310" font-size="13" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">32 B</text>
+    <text x="462" y="327" font-size="9.6" fill="#555555">one ELF PT_LOAD</text>
+
+    <!-- Tail: padding + syscall slot -->
+    <text x="48" y="360" font-size="10.2" fill="#555555">After the last descriptor</text>
+    <text x="602" y="360" font-size="10" fill="#333333" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">align8(32 + 32 × N)</text>
+    <rect x="48" y="368" width="404" height="44" rx="6" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.4" stroke-dasharray="6 5"/>
+    <text x="250" y="395" font-size="10.8" fill="#666666" text-anchor="middle">padding · 0–7 B</text>
+    <rect x="464" y="368" width="138" height="44" rx="6" fill="#0B0B0B"/>
+    <text x="533" y="395" font-size="10.6" font-weight="700" fill="#FFFFFF" text-anchor="middle">syscall slot · 8 B</text>
+
+    <!-- Formulas -->
+    <text x="48" y="438" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">FORMULAS</text>
+    <text x="48" y="458" font-size="10.4" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">container_vmaddr = 0x4000 + page_down(guest_vaddr)</text>
+    <text x="48" y="476" font-size="10.4" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">syscall slot     = align8(32 + 32 × N)</text>
+
+    <!-- Descriptor byte layout panel -->
+    <rect x="660" y="246" width="492" height="238" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="684" y="274" font-size="11.5" font-weight="700" letter-spacing="1.1">GUEST DESCRIPTOR · 32 BYTES</text>
+    <text x="1128" y="274" font-size="9.6" fill="#666666" text-anchor="end">little-endian</text>
+
+    <g font-size="8.6" font-weight="700" fill="#777777" letter-spacing="0.8">
+      <text x="684" y="296">OFFSET</text>
+      <text x="734" y="296">FIELD</text>
+      <text x="920" y="296">TYPE</text>
+      <text x="964" y="296">ELF / VALUE</text>
+    </g>
+    <line x1="684" y1="303" x2="1128" y2="303" stroke="#D9D9D5" stroke-width="1"/>
+
+    <g font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">
+      <text x="684" y="324" font-size="10.4" fill="#666666">0</text>
+      <text x="734" y="324" font-size="10.8" font-weight="700">guest_vaddr</text>
+      <text x="920" y="324" font-size="10.2" fill="#555555">u64</text>
+      <text x="964" y="324" font-size="9.8" fill="#555555">ELF p_vaddr</text>
+
+      <text x="684" y="348" font-size="10.4" fill="#666666">8</text>
+      <text x="734" y="348" font-size="10.8" font-weight="700">guest_memsz</text>
+      <text x="920" y="348" font-size="10.2" fill="#555555">u64</text>
+      <text x="964" y="348" font-size="9.8" fill="#555555">ELF p_memsz</text>
+
+      <text x="684" y="372" font-size="10.4" fill="#666666">16</text>
+      <text x="734" y="372" font-size="10.8" font-weight="700">elf_flags</text>
+      <text x="920" y="372" font-size="10.2" fill="#555555">u32</text>
+      <text x="964" y="372" font-size="9.8" fill="#555555">1=X · 2=W · 4=R</text>
+
+      <text x="684" y="396" font-size="10.4" fill="#666666">20</text>
+      <text x="734" y="396" font-size="10.8" font-weight="700">reserved</text>
+      <text x="920" y="396" font-size="10.2" fill="#555555">u32</text>
+      <text x="964" y="396" font-size="9.8" fill="#555555">zero</text>
+
+      <text x="684" y="420" font-size="10.4" fill="#666666">24</text>
+      <text x="734" y="420" font-size="10.8" font-weight="700">container_vmaddr</text>
+      <text x="920" y="420" font-size="10.2" fill="#555555">u64</text>
+      <text x="964" y="420" font-size="9.8" fill="#555555">0x4000 + page_down(vaddr)</text>
+    </g>
+
+    <text x="684" y="450" font-size="10.2" fill="#555555">Loader writes image_base + slot address into the</text>
+    <text x="684" y="466" font-size="10.2" fill="#555555">8-byte syscall slot before any guest code runs.</text>
+
+    <!-- Bottom statement -->
+    <rect x="48" y="504" width="1104" height="42" rx="9" fill="#0B0B0B"/>
+    <text x="600" y="531" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="1">HEADER · DESCRIPTORS · SYSCALL SLOT · ALL IN __PEAKARIUM_DATA (RW)</text>
+  </g>
+</svg>
