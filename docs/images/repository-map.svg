@@ -38,7 +38,7 @@
       <rect x="330" y="130" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
       <text x="348" y="149" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Sources/Peakarium/</text>
       <text x="590" y="149" font-size="11.5" fill="#555555">SwiftUI app shell · HomeView · LaunchState UI</text>
-      <text x="348" y="164" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PeakariumApp.swift · HomeView.swift</text>
+      <text x="348" y="164" font-size="10.5" fill="#666666" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PeakariumApp · HomeView · SigningGate</text>
 
       <rect x="330" y="184" width="722" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
       <text x="348" y="203" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Sources/PeakariumCore/</text>
