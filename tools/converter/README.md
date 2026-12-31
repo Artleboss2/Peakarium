@@ -61,6 +61,7 @@ references in the function stay valid.
 - guest segments that overlap after 16 KiB page alignment;
 - text relocations (`.rela*`/`.rel*` targeting executable memory, `DT_TEXTREL`,
   `DF_TEXTREL`);
+- ELF segments that are both writable and executable (W^X);
 - malformed `.eh_frame` or symbol tables, no function ranges, unaligned
   ranges;
 - `svc` with a non-zero immediate;
@@ -68,8 +69,11 @@ references in the function stay valid.
 
 ## Not in v0 yet
 
-- `x18` detection and rewriting; the report says x18 is unchecked. Build the
-  probe without x18 usage.
+- `x18` detection and rewriting; the report says x18 is unchecked, and x18
+  code is converted silently. Build the probe without x18 usage.
+- Exact instruction/data separation inside a function: ranges are scanned word
+  by word, so literal pools or inline data inside a function range that happen
+  to decode as one of the rewritten instructions would be rewritten.
 - Applying guest relocations; the loader owns them and touches data only.
 - The loader and the syscall helper that fills the syscall slot at run time.
 - Integration with the Python `peakarium` CLI (`peakarium build`).
