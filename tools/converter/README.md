@@ -70,21 +70,23 @@ references in the function stay valid.
 - any use of `x18` as a general-purpose register in baseline A64 code, with
   the use count and the address of the first one (detection only; rewriting is
   not implemented yet);
+- SVE/SME instruction words, with the count and the address of the first one
+  (the iPhone 11 A13 does not implement SVE/SME);
 - a site, island or syscall slot out of branch range (±128 MiB).
 
 ## Not in v0 yet
 
 - `x18` rewriting. Baseline A64 uses of `x18` are detected and refused, so
   such code is never converted silently, but no island pass exists yet. SVE
-  and SME encodings are not decoded, so an `x18` operand inside SVE/SME code
-  is not detected (the iPhone 11 A13 does not implement SVE/SME). Instructions
-  with fixed fields that hold 18 are not uses; non-canonical encodings may
-  still be refused.
+  and SME encodings are not decoded; any SVE/SME instruction is refused
+  instead (the iPhone 11 A13 does not implement them), which also stops
+  SVE/SME code that uses `x18`. Instructions with fixed fields that hold 18
+  are not uses; non-canonical encodings may still be refused.
 - Exact instruction/data separation inside a function: ranges are scanned word
   by word, so literal pools or inline data inside a function range that happen
   to decode as a rewritten instruction would be rewritten, and a data word
-  that decodes as an `x18` use would be refused (false refusal, never a false
-  conversion).
+  that decodes as an `x18` use or an SVE/SME instruction would be refused
+  (false refusal, never a false conversion).
 - Applying guest relocations; the loader owns them and touches data only.
 - The loader and the syscall helper that fills the syscall slot at run time.
 - Integration with the Python `peakarium` CLI (`peakarium build`).
