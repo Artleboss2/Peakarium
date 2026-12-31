@@ -3,7 +3,8 @@
  * one x18 load and one x18 store. Built as a tiny AArch64 shared object with
  * .eh_frame unwind tables. Regenerate with tests/fixtures/make-fixtures.sh
  * (clang, ld.lld) or with GNU as/ld (the checked-in file was built with GNU
- * binutils 2.42 for aarch64-linux-gnu).
+ * binutils 2.42 for aarch64-linux-gnu; GNU ld needs
+ * -z max-page-size=0x4000 so the load segments separate on 16 KiB pages).
  */
 
     .text
