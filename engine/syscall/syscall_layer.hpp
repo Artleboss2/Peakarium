@@ -27,8 +27,9 @@ struct SyscallConfig {
 /// `handle()` takes the Linux syscall number (guest x8) and arguments
 /// (guest x0..x5) and returns the result or `-errno` in guest x0, following
 /// the Linux ABI. It never returns executable memory (no JIT) and never
-/// fakes success: unsupported syscalls return `-ENOSYS` and are counted in
-/// `unsupported_syscalls()`.
+/// fakes success: unsupported syscall numbers return `-ENOSYS` and are
+/// counted in `unsupported_syscalls()`; implemented syscalls can also return
+/// `-ENOSYS` for the unsupported forms listed below.
 ///
 /// v0 limits (documented for the runtime integration):
 /// - one guest thread of process state (signals, robust list, tid = pid);
@@ -44,8 +45,23 @@ struct SyscallConfig {
 /// - readlinkat resolves only synthetic /proc/self/cwd and /proc/self/fd/<n>
 ///   links (open descriptors return their virtual paths); host symlinks
 ///   return -ENOSYS and existing non-symlinks return -EINVAL;
-/// - sockets and real signal delivery are not implemented and return -ENOSYS
-///   (counted when they reach the default dispatcher);
+/// - sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets through
+///   host BSD sockets (socket, bind, listen, accept/accept4, connect, sendto,
+///   recvfrom, getsockname, getpeername, setsockopt, getsockopt, shutdown,
+///   read/write and O_NONBLOCK via fcntl) and AF_UNIX socketpair. Supported
+///   options are a narrow set (SO_REUSEADDR, SO_TYPE, SO_ERROR, SO_BROADCAST,
+///   SO_SNDBUF/SO_RCVBUF, SO_KEEPALIVE, SO_LINGER, SO_REUSEPORT,
+///   SO_RCVTIMEO/SO_SNDTIMEO, IP_TOS/IP_TTL, IPV6_V6ONLY, TCP_NODELAY,
+///   TCP_MAXSEG and TCP_KEEPIDLE/KEEPINTVL/KEEPCNT where the host has them);
+///   other options return -ENOPROTOOPT and unknown levels return -EOPNOTSUPP.
+///   sendto/recvfrom accept MSG_OOB, MSG_PEEK, MSG_DONTROUTE, MSG_DONTWAIT,
+///   MSG_EOR, MSG_MORE (send), MSG_NOSIGNAL, MSG_CONFIRM, MSG_WAITALL and
+///   MSG_TRUNC (receive); other flags return -EINVAL. mmap on a socket fd
+///   returns -EPERM. sendmsg, recvmsg and poll/select are not routed and are
+///   counted as unsupported; AF_UNIX pathname bind/connect and AF_UNIX sendto
+///   destinations return -ENOSYS directly;
+/// - real signal delivery is not implemented and returns -ENOSYS (counted
+///   when it reaches the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
 ///   overflow are rejected with -EFAULT, arbitrary bad pointers are not
 ///   probed.
