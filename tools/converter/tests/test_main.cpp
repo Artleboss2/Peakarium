@@ -353,6 +353,37 @@ void test_text_relocation_refused() {
            "refusal names the text relocation");
 }
 
+void test_writable_executable_segment_refused() {
+    test::ElfSpec spec;
+    spec.code = {a64::kRet};
+    spec.symbols.push_back({"wx_fn", 0x1000, 4});
+    std::vector<uint8_t> elf = test::build_test_elf(spec);
+    test::put32(elf, 64 + 4, 7);  // PT_LOAD flags: PF_R | PF_W | PF_X
+    Analysis analysis = analyze_elf(elf);
+    expect(!analysis.ok(), "W+X PT_LOAD is refused");
+    expect(has_refusal(analysis, "writable and executable"),
+           "refusal names the writable and executable segment");
+}
+
+void test_dynamic_textrel_refused() {
+    test::ElfSpec spec;
+    spec.code = {a64::kRet};
+    spec.symbols.push_back({"textrel_fn", 0x1000, 4});
+    spec.include_textrel_dynamic = true;
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "DT_TEXTREL is refused");
+    expect(has_refusal(analysis, "DT_TEXTREL"), "refusal names DT_TEXTREL");
+}
+
+void test_unaligned_function_range_refused() {
+    test::ElfSpec spec;
+    spec.code = {a64::kRet, a64::kRet};
+    spec.symbols.push_back({"odd_fn", 0x1002, 4});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "function range starting mid-instruction is refused");
+    expect(has_refusal(analysis, "not 4-byte aligned"), "refusal names the unaligned range");
+}
+
 void test_malformed_eh_frame_refused() {
     test::ElfSpec spec;
     spec.code = {a64::kRet};
@@ -404,6 +435,9 @@ int main(int argc, char** argv) {
     test_discarded_read_becomes_nop();
     test_nonzero_svc_refused();
     test_text_relocation_refused();
+    test_writable_executable_segment_refused();
+    test_dynamic_textrel_refused();
+    test_unaligned_function_range_refused();
     test_malformed_eh_frame_refused();
     test_no_function_ranges_refused();
     test_invalid_inputs_refused();
