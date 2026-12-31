@@ -683,6 +683,77 @@ void test_x18_simd_and_immediates_allowed() {
     verify_container(analysis, container, "x18-free");
 }
 
+void test_x18_refusal_combines_with_svc() {
+    test::ElfSpec spec;
+    spec.code = {0x91000412, a64::svc(5), a64::kRet};  // add x18 ; svc #5 ; ret
+    spec.symbols.push_back({"x18_svc_fn", 0x1000, 12});
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "x18 plus a bad svc is refused");
+    expect(analysis.x18_uses == 1 && has_refusal(analysis, "x18 is reserved on iOS"),
+           "combined refusal still reports the x18 use");
+    expect(has_refusal(analysis, "non-zero immediate"),
+           "combined refusal still reports the bad svc immediate");
+    expect(analysis.elf.reasons.size() == 2, "combined refusal lists both reasons at once");
+}
+
+void test_x18_eh_frame_only_refused() {
+    test::ElfSpec spec;
+    spec.code = {0x91000412, a64::kRet};  // add x18, x0, #1 ; ret
+    spec.include_symtab = false;
+    spec.include_eh_frame = true;
+    // CIE: version 1, "zR", code align 1, data align -8, return reg 30,
+    // augmentation length 1 with FDE encoding 0x03 (absolute u32).
+    // FDE: CIE pointer 21, initial 0x1000, range 8, augmentation length 0.
+    spec.eh_frame = {
+        13, 0, 0, 0,              // CIE length
+        0, 0, 0, 0,              // CIE id
+        1,                        // version
+        'z', 'R', 0,              // augmentation string
+        1,                        // code alignment factor
+        0x78,                     // data alignment factor (-8)
+        30,                       // return address register
+        1, 0x03,                  // augmentation length, FDE encoding
+        13, 0, 0, 0,              // FDE length
+        21, 0, 0, 0,              // CIE pointer
+        0x00, 0x10, 0, 0,         // initial location 0x1000
+        8, 0, 0, 0,               // address range 8
+        0,                        // augmentation length
+    };
+    Analysis analysis = analyze_elf(test::build_test_elf(spec));
+    expect(!analysis.ok(), "x18 use in an .eh_frame-only ELF is refused");
+    expect(analysis.x18_uses == 1 && analysis.first_x18 == 0x1000,
+           "stripped x18 ELF counts one use at 0x1000 from .eh_frame");
+    expect(has_refusal(analysis, "x18 is reserved on iOS and not rewritten yet (1 use, first at 0x1000)"),
+           "stripped x18 ELF refusal names the count and address");
+}
+
+void test_sve_sme_refused() {
+    test::ElfSpec sve;
+    sve.code = {0x25381255, a64::kRet};  // whilegt p5.b, x18, x24
+    sve.symbols.push_back({"sve_fn", 0x1000, 8});
+    Analysis sve_analysis = analyze_elf(test::build_test_elf(sve));
+    expect(!sve_analysis.ok(), "SVE instruction is refused");
+    expect(sve_analysis.sve_sme_instructions == 1 && sve_analysis.first_sve_sme == 0x1000,
+           "SVE instruction is counted at 0x1000");
+    expect(has_refusal(sve_analysis,
+                       "SVE/SME instructions are not supported on the iPhone 11 (A13) (1 instruction, first at 0x1000)"),
+           "SVE refusal names the count and address");
+    std::string error;
+    const std::vector<uint8_t> sve_container = build_container(sve_analysis, error);
+    expect(sve_container.empty() && !error.empty(), "SVE refusal produces no container");
+
+    test::ElfSpec sme;
+    sme.code = {a64::kRet, 0xe062424b, a64::kRet};  // ret ; SME st1h [x18, ...] ; ret
+    sme.symbols.push_back({"sme_fn", 0x1000, 12});
+    Analysis sme_analysis = analyze_elf(test::build_test_elf(sme));
+    expect(!sme_analysis.ok(), "SME instruction is refused");
+    expect(sme_analysis.sve_sme_instructions == 1 && sme_analysis.first_sve_sme == 0x1004,
+           "SME instruction is counted at 0x1004");
+    expect(sme_analysis.x18_uses == 0, "SME word is counted as SVE/SME, not as a baseline x18 use");
+    expect(has_refusal(sme_analysis, "(1 instruction, first at 0x1004)"),
+           "SME refusal names the first address");
+}
+
 void test_x18_fixture(const std::string& dir) {
     const std::vector<uint8_t> bytes = read_file(dir + "/libprobe_x18.so");
     expect(!bytes.empty(), "fixture libprobe_x18.so is readable");
@@ -719,6 +790,9 @@ int main(int argc, char** argv) {
     test_x18_use_refused();
     test_x18_multiple_uses_refused();
     test_x18_simd_and_immediates_allowed();
+    test_x18_refusal_combines_with_svc();
+    test_x18_eh_frame_only_refused();
+    test_sve_sme_refused();
     test_x18_fixture(fixtures);
     if (g_failures != 0) {
         std::cout << g_failures << " failure(s)\n";
