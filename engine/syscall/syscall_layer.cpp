@@ -461,6 +461,7 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysBrk:
         case linux_abi::kSysMmap:
         case linux_abi::kSysMunmap:
+        case linux_abi::kSysMremap:
         case linux_abi::kSysMprotect:
             return impl_->handle_memory(number, arguments);
 
