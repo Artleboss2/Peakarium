@@ -578,6 +578,8 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysSetsockopt:
         case linux_abi::kSysGetsockopt:
         case linux_abi::kSysShutdown:
+        case linux_abi::kSysSendmsg:
+        case linux_abi::kSysRecvmsg:
         case linux_abi::kSysAccept4:
             return impl_->handle_sockets(number, arguments);
 
