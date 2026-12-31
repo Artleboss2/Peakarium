@@ -1,6 +1,6 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Werror
-SRCS := syscall_layer.cpp memory.cpp files.cpp process.cpp
+SRCS := syscall_layer.cpp memory.cpp files.cpp process.cpp sockets.cpp
 HEADERS := syscall_layer.hpp internal.hpp linux_abi.hpp
 
 all: build/syscall_tests
