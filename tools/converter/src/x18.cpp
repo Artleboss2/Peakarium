@@ -304,7 +304,7 @@ bool uses_x18(uint32_t word) {
             return uses_x18_load_store(word);
         default:
             // Reserved, SVE (0010) and SME (0000 with bit 31 set) are not
-            // decoded; baseline Android arm64 code does not use them.
+            // decoded. SVE/SME words are refused separately (is_sve_or_sme).
             return false;
     }
 }
