@@ -4,10 +4,11 @@ Build-time converter: turns an Android arm64-v8a ELF shared object into a
 Mach-O dylib container that `dyld` can map on iOS. It runs on the build machine
 (macOS or Linux), never on the iPhone.
 
-Status: milestone 1, step 1. Converter v0 rewrites thread-pointer accesses and
-syscalls, detects and refuses `x18` uses, and writes the container. The loader
-that consumes the container does not exist yet, so the output cannot run on
-the iPhone at this step.
+Status: milestone 1, step 1. Converter v0 rewrites thread-pointer accesses,
+syscalls and baseline A64 `x18` uses, refuses the uses it cannot rewrite and
+SVE/SME instructions, and writes the container. The loader that consumes the
+container does not exist yet, so the output cannot run on the iPhone at this
+step.
 
 ## Build and test
 
@@ -21,9 +22,10 @@ make -C tools/converter test
 
 The tests use three prebuilt AArch64 fixtures: `tests/fixtures/libprobe.so`
 and `tests/fixtures/libprobe_stripped.so` (source `tests/fixtures/probe.c`),
-plus `tests/fixtures/libprobe_x18.so` (source `tests/fixtures/x18.s`, refused
-for its four x18 uses). Regeneration script `tests/fixtures/make-fixtures.sh`
-needs clang/ld.lld/llvm-objcopy. The tests also build synthetic ELF files.
+plus `tests/fixtures/libprobe_x18.so` (source `tests/fixtures/x18.s`, four
+`x18` uses rewritten to small and big islands). Regeneration script
+`tests/fixtures/make-fixtures.sh` needs clang/ld.lld/llvm-objcopy. The tests
+also build synthetic ELF files.
 
 ## Usage
 
@@ -42,18 +44,47 @@ every reason at once); 64 means bad usage.
 Function ranges come from `.eh_frame` FDEs, `.symtab` and `.dynsym` `STT_FUNC`
 entries (merged). Inside them:
 
-- `mrs xN, TPIDR_EL0` becomes an island that reads the guest thread pointer
-  from the Darwin TSD array, slot 6 (offset 48 from `TPIDRRO_EL0` with the low
-  three bits cleared). `mrs xzr, TPIDR_EL0` becomes a `nop`.
-- `msr TPIDR_EL0, xN` becomes an island that stores the guest thread pointer
-  in the same slot, preserving x16/x17.
+- `mrs xN, TPIDR_EL0` reads the guest thread pointer from the per-thread block:
+  Darwin TSD slot 6 (offset 48 from `TPIDRRO_EL0` with the low three bits
+  cleared) holds the block pointer, and the guest TP is at offset 0 of the
+  block. `mrs xzr, TPIDR_EL0` becomes a `nop`.
+- `msr TPIDR_EL0, xN` stores the guest thread pointer in the same block,
+  preserving x16/x17.
+- `mrs x18, TPIDR_EL0` and `msr TPIDR_EL0, x18` use combined islands that move
+  the value between the guest thread pointer (block offset 0) and the guest
+  `x18` slot (block offset 8), preserving x16/x17.
 - `svc #0` becomes an island that calls the syscall helper through the pointer
   in the `__PEAKARIUM_DATA` slot. It preserves x16, LR (x30) and the guest
   Linux syscall registers; the result or `-errno` comes back in x0.
+- Baseline A64 instructions that name `x18` as a general-purpose register are
+  rewritten:
+  - small island (no GPR field equals 31): saves two scratch registers, loads
+    the block pointer from TSD slot 6 and the guest `x18` from block offset 8,
+    runs the instruction with every `x18` GPR field replaced by the value
+    scratch register, stores it back to block offset 8, restores the scratch
+    registers and branches back;
+  - big island (some GPR field equals 31, covering SP and XZR): saves three
+    scratch registers (16 bytes at SP - 512) and copies them to a 32-byte chunk
+    of the block save area (block offset 16 is the save stack top), restores
+    the guest SP, loads the guest `x18`, runs the rewritten instruction with
+    the original SP and flags, stores the guest `x18`, releases the block chunk,
+    restores the scratch registers and branches back;
+  - conditional branch (`cbz`/`cbnz`/`tbz`/`tbnz`) with `x18`: loads the guest
+    `x18`, runs the same conditional branch against the value scratch with a
+    local taken stub, and each path restores the scratch registers before
+    branching to the guest target or back after the site.
+
+For `adr`, `adrp` and `ldr` literal instructions that name `x18`, the
+PC-relative immediate is adjusted so the rewritten instruction, now running
+from the island, reaches the same target; if the target no longer fits the
+immediate field, conversion fails with an error. Scratch registers are picked
+deterministically from `x16, x17, x15, ..., x0`, skipping `x18` and every GPR
+field value of the instruction.
 
 Each site is replaced in place by a branch to an island; the island branches
-back to the instruction after the site. Nothing else moves, so PC-relative
-references in the function stay valid.
+back to the instruction after the site (or to the guest target for a rewritten
+conditional branch). Nothing else moves, so PC-relative references in the
+function stay valid.
 
 ## What v0 refuses
 
@@ -67,28 +98,35 @@ references in the function stay valid.
 - malformed `.eh_frame` or symbol tables, no function ranges, unaligned
   ranges;
 - `svc` with a non-zero immediate;
-- any use of `x18` as a general-purpose register in baseline A64 code, with
-  the use count and the address of the first one (detection only; rewriting is
-  not implemented yet);
+- `x18` uses that are not rewritten yet, with count and first address per
+  category: control-flow branch instructions (`br`/`blr`/`ret`/`braa`... and
+  compare-and-branch register forms), instructions with implicit register
+  pairs or lists (`casp`, `rcwcasp`, `st64b`/`ld64b`/`st64bv`/`st64bv0` whose
+  eight-register block covers `x18`), and `TPIDRRO_EL0` accesses through
+  `x18`;
 - SVE/SME instruction words, with the count and the address of the first one
   (the iPhone 11 A13 does not implement SVE/SME);
-- a site, island or syscall slot out of branch range (±128 MiB).
+- a site, island or syscall slot out of branch range (±128 MiB);
+- a conditional `x18` branch target outside executable guest memory or out of
+  branch range, or a PC-relative `x18` instruction whose target no longer fits
+  its immediate field from the island.
 
 ## Not in v0 yet
 
-- `x18` rewriting. Baseline A64 uses of `x18` are detected and refused, so
-  such code is never converted silently, but no island pass exists yet. SVE
-  and SME encodings are not decoded; any SVE/SME instruction is refused
-  instead (the iPhone 11 A13 does not implement them), which also stops
-  SVE/SME code that uses `x18`. Instructions with fixed fields that hold 18
-  are not uses; non-canonical encodings may still be refused.
+- `x18` uses in control-flow branch instructions, implicit pair/list
+  instructions and `TPIDRRO_EL0` accesses are refused. SVE and SME encodings
+  are not decoded; any SVE/SME instruction is refused instead (the iPhone 11
+  A13 does not implement them), which also stops SVE/SME code that uses `x18`.
+  Instructions with fixed fields that hold 18 are not uses; non-canonical
+  encodings may still be refused.
 - Exact instruction/data separation inside a function: ranges are scanned word
   by word, so literal pools or inline data inside a function range that happen
   to decode as a rewritten instruction would be rewritten, and a data word
   that decodes as an `x18` use or an SVE/SME instruction would be refused
   (false refusal, never a false conversion).
 - Applying guest relocations; the loader owns them and touches data only.
-- The loader and the syscall helper that fills the syscall slot at run time.
+- The loader, the per-thread block setup (TSD slot 6), and the syscall helper
+  that fills the syscall slot at run time.
 - Integration with the Python `peakarium` CLI (`peakarium build`).
 
 Container layout: [`docs/container-format.md`](../../docs/container-format.md).
