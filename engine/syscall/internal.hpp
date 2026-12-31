@@ -33,6 +33,7 @@ struct OpenFile {
         HostFile,   // regular file or device backed by a host fd
         Directory,  // directory snapshot served by getdents64
         Memfd,      // anonymous in-memory file
+        Socket,     // host socket descriptor
     };
 
     Kind kind = Kind::HostFile;
@@ -124,6 +125,7 @@ struct SyscallImpl {
     std::int64_t handle_memory(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_files(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_process(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_sockets(std::uint64_t number, const std::uint64_t* args);
 };
 
 using Impl = SyscallImpl;
@@ -164,5 +166,9 @@ void append_synthetic_entries(std::vector<DirEntry>& entries,
 void fill_linux_stat_from_host(const struct stat& host, linux_abi::LinuxStat& out);
 void fill_synthetic_stat(const std::string& virtual_path, bool is_dir,
                          linux_abi::LinuxStat& out);
+
+// Descriptor table helpers shared by the files and sockets groups.
+std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd);
+int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec);
 
 }  // namespace peakarium::syscall
