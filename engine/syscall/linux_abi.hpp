@@ -17,6 +17,8 @@ constexpr std::uint64_t kSysGetcwd = 17;
 constexpr std::uint64_t kSysDup = 23;
 constexpr std::uint64_t kSysDup3 = 24;
 constexpr std::uint64_t kSysFcntl = 25;
+constexpr std::uint64_t kSysPselect6 = 72;
+constexpr std::uint64_t kSysPpoll = 73;
 constexpr std::uint64_t kSysMkdirat = 34;
 constexpr std::uint64_t kSysUnlinkat = 35;
 constexpr std::uint64_t kSysRenameat = 38;
@@ -193,6 +195,20 @@ constexpr std::uint32_t kMsgConfirm = 0x800;
 constexpr std::uint32_t kMsgNosignal = 0x4000;
 constexpr std::uint32_t kMsgMore = 0x8000;
 
+// poll(2) event bits and struct pollfd (AArch64 Linux layout, 8 bytes).
+constexpr std::int16_t kPollIn = 0x0001;
+constexpr std::int16_t kPollPri = 0x0002;
+constexpr std::int16_t kPollOut = 0x0004;
+constexpr std::int16_t kPollErr = 0x0008;
+constexpr std::int16_t kPollHup = 0x0010;
+constexpr std::int16_t kPollNval = 0x0020;
+constexpr std::int16_t kPollRdnorm = 0x0040;
+constexpr std::int16_t kPollRdb = 0x0080;
+constexpr std::int16_t kPollWrnorm = 0x0100;
+constexpr std::int16_t kPollWrb = 0x0200;
+constexpr std::int16_t kPollMsg = 0x0400;
+constexpr std::int16_t kPollRdhup = 0x2000;
+
 // openat / fcntl flags.
 constexpr std::int32_t kAtFdcwd = -100;
 constexpr std::uint64_t kAtSymlinkNofollow = 0x100;
@@ -338,6 +354,15 @@ struct LinuxIovec {
 };
 static_assert(sizeof(LinuxIovec) == 16);
 
+struct LinuxPollfd {
+    std::int32_t fd;
+    std::int16_t events;
+    std::int16_t revents;
+};
+static_assert(sizeof(LinuxPollfd) == 8);
+static_assert(offsetof(LinuxPollfd, events) == 4);
+static_assert(offsetof(LinuxPollfd, revents) == 6);
+
 // asm-generic 64-bit struct stat (AArch64). 128 bytes.
 struct LinuxStat {
     std::uint64_t st_dev;
@@ -420,5 +445,7 @@ constexpr std::uint32_t kSIfsock = 0140000;
 
 constexpr std::size_t kPathMax = 4096;
 constexpr std::uint64_t kUioMaxIov = 1024;
+constexpr std::uint32_t kMaxPollFds = 1U << 20;
+constexpr int kMaxSelectFds = 1024;
 
 }  // namespace peakarium::syscall::linux_abi
