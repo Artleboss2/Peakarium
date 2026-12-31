@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
+  <title id="title">Peakarium host and guest worlds</title>
+  <desc id="desc">The SwiftUI host shell runs a Darwin runtime and a narrow set of boundaries connect it to the Android ABI guest world on the same process.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8590C"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="720" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">Two worlds, one process</text>
+    <text x="48" y="84" font-size="14" fill="#555555">The SwiftUI host stays Darwin; the guest stays Android ABI. Narrow boundaries connect them.</text>
+
+    <!-- Legend -->
+    <rect x="716" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="737" y="53" font-size="12" fill="#333333">Host (Darwin)</text>
+    <rect x="850" y="42" width="13" height="13" fill="#E8590C"/>
+    <text x="871" y="53" font-size="12" fill="#333333">Boundary</text>
+    <rect x="960" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="981" y="53" font-size="12" fill="#333333">Guest (Android ABI)</text>
+
+    <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Shell bar -->
+    <rect x="48" y="126" width="1104" height="56" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="68" y="150" font-size="14" font-weight="700">Peakarium.app · SwiftUI shell + LaunchState</text>
+    <text x="1132" y="149" font-size="10" font-weight="700" fill="#666666" text-anchor="end" letter-spacing="0.8">TODAY</text>
+    <text x="68" y="169" font-size="11.2" fill="#555555">one window · HomeView · signing gate result</text>
+    <line x1="298" y1="182" x2="298" y2="200" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="310" y="196" font-size="10" fill="#555555">runtime start</text>
+
+    <!-- Host panel -->
+    <rect x="48" y="204" width="500" height="420" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="72" y="232" font-size="11.5" font-weight="700" letter-spacing="1.1">HOST WORLD · DARWIN ABI</text>
+    <text x="524" y="232" font-size="10" fill="#666666" text-anchor="end">runtime planned</text>
+
+    <rect x="72" y="246" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="267" font-size="12.5" font-weight="700">Loader + linker</text>
+    <text x="88" y="284" font-size="10.4" fill="#555555">Mach-O containers · symbols · relocations · TLS</text>
+
+    <rect x="72" y="306" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="327" font-size="12.5" font-weight="700">Linux personality</text>
+    <text x="88" y="344" font-size="10.4" fill="#555555">syscalls · files · threads · futex · signals</text>
+
+    <rect x="72" y="366" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="387" font-size="12.5" font-weight="700">Mini-JVM host</text>
+    <text x="88" y="404" font-size="10.4" fill="#555555">JNIEnv · class and method registry</text>
+
+    <rect x="72" y="426" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="447" font-size="12.5" font-weight="700">Graphics bridge</text>
+    <text x="88" y="464" font-size="10.4" fill="#555555">ANGLE · MoltenVK → Metal 3 · CAMetalLayer</text>
+
+    <rect x="72" y="486" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="507" font-size="12.5" font-weight="700">Audio + input</text>
+    <text x="88" y="524" font-size="10.4" fill="#555555">AVAudioEngine · UIKit touch and keys</text>
+
+    <rect x="72" y="546" width="452" height="50" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="567" font-size="12.5" font-weight="700">Darwin sockets</text>
+    <text x="88" y="584" font-size="10.4" fill="#555555">TCP/UDP · DNS</text>
+
+    <!-- Guest panel -->
+    <rect x="652" y="204" width="500" height="420" rx="12" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <text x="676" y="232" font-size="11.5" font-weight="700" letter-spacing="1.1">GUEST WORLD · ANDROID ABI</text>
+    <text x="1128" y="232" font-size="10" fill="#666666" text-anchor="end">planned</text>
+
+    <rect x="676" y="246" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="267" font-size="12.5" font-weight="700">Frameworks/ containers</text>
+    <text x="692" y="284" font-size="10.4" fill="#555555">converted arm64 dylibs · signed by Sideloadly</text>
+
+    <rect x="676" y="306" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="327" font-size="12.5" font-weight="700">Bionic + NDK fronts</text>
+    <text x="692" y="344" font-size="10.4" fill="#555555">libc · libm · libdl · liblog · libandroid</text>
+
+    <rect x="676" y="366" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="387" font-size="12.5" font-weight="700">JNI glue</text>
+    <text x="692" y="404" font-size="10.4" fill="#555555">native methods · framework stand-ins</text>
+
+    <rect x="676" y="426" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="447" font-size="12.5" font-weight="700">libEGL / libGLESv2 / libvulkan</text>
+    <text x="692" y="464" font-size="10.4" fill="#555555">graphics fronts · ES 3.0 / Vulkan</text>
+
+    <rect x="676" y="486" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="507" font-size="12.5" font-weight="700">libaaudio / OpenSL ES / input</text>
+    <text x="692" y="524" font-size="10.4" fill="#555555">audio streams · touch and keys</text>
+
+    <rect x="676" y="546" width="452" height="50" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.3" stroke-dasharray="5 4"/>
+    <text x="692" y="567" font-size="12.5" font-weight="700">BSD sockets</text>
+    <text x="692" y="584" font-size="10.4" fill="#555555">TCP/UDP · DNS</text>
+
+    <!-- Boundaries -->
+    <line x1="566" y1="277" x2="634" y2="277" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="269" font-size="9.2" fill="#333333" text-anchor="middle">dlopen · data only</text>
+
+    <line x1="634" y1="337" x2="566" y2="337" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="329" font-size="9.2" fill="#333333" text-anchor="middle">syscall veneers</text>
+
+    <line x1="634" y1="397" x2="566" y2="397" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="389" font-size="9.2" fill="#333333" text-anchor="middle">JNI thunks</text>
+
+    <line x1="634" y1="457" x2="566" y2="457" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="449" font-size="9.2" fill="#333333" text-anchor="middle">front thunks</text>
+
+    <line x1="566" y1="511" x2="634" y2="511" stroke="#E8590C" stroke-width="1.8" marker-start="url(#arrow-orange)" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="500" font-size="9.2" fill="#333333" text-anchor="middle">events →</text>
+    <text x="600" y="530" font-size="9.2" fill="#333333" text-anchor="middle">← audio</text>
+
+    <line x1="634" y1="577" x2="566" y2="577" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="600" y="569" font-size="9.2" fill="#333333" text-anchor="middle">sockets</text>
+
+    <!-- Bottom statement -->
+    <rect x="48" y="648" width="1104" height="46" rx="9" fill="#0B0B0B"/>
+    <text x="600" y="677" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="1.1">HOST STAYS DARWIN · GUEST STAYS ANDROID ABI · NO JIT · NO ANDROID BOOT</text>
+  </g>
+</svg>
