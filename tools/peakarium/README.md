@@ -4,10 +4,10 @@ Build-time tools that run on the computer, never on the iPhone.
 Python 3 standard library only.
 
 <p align="center">
-  <img src="../../docs/images/cli-flow.svg" alt="peakarium CLI flows: inspect reads an APK, signing-gate converts the probe fixture and stages an unsigned test IPA" width="100%">
+  <img src="../../docs/images/cli-flow.svg" alt="peakarium CLI flows: inspect reads an APK, signing-gate stages the probe test IPA, and build converts an APK into an unsigned IPA" width="100%">
 </p>
 
-`app.apk → inspect → manifest and native facts` · `libprobe.so + Peakarium.app → signing-gate → Peakarium-signing-gate.ipa`
+`app.apk → inspect → manifest and native facts` · `libprobe.so + Peakarium.app → signing-gate → Peakarium-signing-gate.ipa` · `app.apk + Peakarium.app → build → Peakarium-<package>.ipa`
 
 ## Commands
 
@@ -16,6 +16,7 @@ cd tools/peakarium
 python3 -m peakarium inspect /path/to/app.apk
 python3 -m peakarium inspect /path/to/app.apk --json
 python3 -m peakarium signing-gate
+python3 -m peakarium build /path/to/app.apk --entry-library libmain.so
 ```
 
 `inspect` reads `AndroidManifest.xml` (binary XML, including UTF-16 pools and
@@ -46,6 +47,28 @@ is unsigned; Sideloadly signs it for the iPhone 11 test. Override paths with
 `--app`, `--fixture`, `--converter`, and `--output`. The shell shows the
 `dlopen` result on its home screen; see `docs/building.md` for the Mac steps.
 
+## Build
+
+`build` turns an arm64-v8a APK into one unsigned IPA using a prebuilt
+xtool app bundle and the converter:
+
+```sh
+PYTHONPATH=tools/peakarium python3 -m peakarium build /path/to/app.apk \
+  --entry-library libmain.so
+```
+
+It inspects the APK, plans `peakarium.json`, converts every arm64-v8a `.so`
+to `Frameworks/<name>.dylib` (collecting every converter refusal), verifies
+each container, copies the app bundle with its existing `Frameworks/`,
+extracts `assets/` into `Payload/`, writes `peakarium.json` (graphics
+backend from `--graphics`, default `angle-metal`), and zips the unsigned
+IPA. Defaults: `--app xtool/Peakarium.app`, `--converter
+tools/converter/build/peakarium-converter`, `--output
+xtool/Peakarium-<package>.ipa`. It refuses APKs without a package or arm64
+code, and APKs whose label is missing or a resource reference
+(`resources.arsc` is not implemented yet); `entryLibrary` stays null unless
+`--entry-library` is given.
+
 ## Tests
 
 From the repository root:
@@ -59,6 +82,8 @@ Mach-O containers; no APK, Mac or iPhone is needed.
 
 ## Not here yet
 
-- `build`: convert libraries, assemble the IPA (`docs/roadmap.md`, milestone 1).
-- `resources.arsc`: resolve label and icon references.
+- `resources.arsc`: resolve label and icon references (`build` refuses a
+  label that is not a literal string).
 - Split APKs and OBB files.
+- Building the xtool app shell from `build`: v0 takes a prebuilt `--app`.
+- Wiring the engine cores into the app so an embedded app can start.
