@@ -52,6 +52,7 @@ constexpr std::uint64_t kSysGetppid = 173;
 constexpr std::uint64_t kSysGettid = 178;
 constexpr std::uint64_t kSysBrk = 214;
 constexpr std::uint64_t kSysMunmap = 215;
+constexpr std::uint64_t kSysMremap = 216;
 constexpr std::uint64_t kSysMmap = 222;
 constexpr std::uint64_t kSysMprotect = 226;
 constexpr std::uint64_t kSysRenameat2 = 276;
@@ -172,6 +173,11 @@ constexpr std::uint64_t kMapHugeTLB = 0x040000;
 constexpr std::uint64_t kMapLocked = 0x2000;
 constexpr std::uint64_t kMapNoreserve = 0x4000;
 constexpr std::uint64_t kMapFixedNoreplace = 0x100000;
+
+// mremap flags.
+constexpr std::uint64_t kMremapMaymove = 1;
+constexpr std::uint64_t kMremapFixed = 2;
+constexpr std::uint64_t kMremapDontunmap = 4;
 
 // clocks and time.
 constexpr std::int32_t kClockRealtime = 0;
