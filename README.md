@@ -14,9 +14,13 @@ environment the APK needs.
 
 ## Status
 
-Milestone 0: repository structure, specifications, and the first build-time
-tool (`peakarium inspect`). The runtime engine is not built yet. The IPA built
-from this tree is a shell and shows only the Peakarium home screen.
+Milestone 0 is done: repository structure, specifications, the app shell, and
+the first build-time tool (`peakarium inspect`). Milestone 1 (Probe) has
+started with the build-time converter v0 (`tools/converter`): it rewrites
+arm64 Android libraries into Mach-O containers and refuses unsupported input
+with reasons. It is tested here but not loaded on the iPhone yet. The runtime
+engine and the probe app do not exist yet, so the IPA built from this tree is
+still the shell showing the Peakarium home screen.
 
 Start with [`docs/product.md`](docs/product.md).
 The design is in [`docs/architecture.md`](docs/architecture.md).
