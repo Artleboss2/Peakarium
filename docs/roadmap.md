@@ -3,6 +3,12 @@
 Each milestone ends with a check on the iPhone 11. A crash or a black screen
 is a failure, not a rough edge.
 
+<p align="center">
+  <img src="images/roadmap-timeline.svg" alt="Roadmap from M0 Foundation to M4 Peak, with milestone 1 active" width="100%">
+</p>
+
+`M0 Foundation ✓ → M1 Probe (active) → M2 Unity IL2CPP host → M3 Brawl Stars → M4 Peak`
+
 ## Milestone 0 - Foundation (done)
 
 What exists now:
