@@ -65,6 +65,146 @@ bool checked_align_up(uint64_t value, uint64_t alignment, uint64_t& out) {
   return (out & (alignment - 1)) == 0;
 }
 
+constexpr uint64_t kAps2GroupedByInfo = 1;
+constexpr uint64_t kAps2GroupedByOffsetDelta = 2;
+constexpr uint64_t kAps2GroupedByAddend = 4;
+constexpr uint64_t kAps2GroupHasAddend = 8;
+// Bound tables that expand many grouped entries from a few bytes; real
+// Android libraries are far below this cap.
+constexpr uint64_t kAps2MaxRelocations = 16ULL * 1024ULL * 1024ULL;
+
+// Decodes one signed LEB128 value as a 64-bit two's-complement bit pattern.
+uint64_t decode_sleb128(const uint8_t* data, size_t size, size_t& cursor,
+                        const std::string& context) {
+  uint64_t result = 0;
+  unsigned shift = 0;
+  for (unsigned index = 0; index < 10; ++index) {
+    if (cursor >= size) throw LoaderError(context + ": truncated SLEB128 value");
+    const uint8_t byte = data[cursor++];
+    const uint64_t payload = byte & 0x7fU;
+    if (index == 9) {
+      // The 10th byte holds bit 63 and the sign extension bits 64..69.
+      if (payload != 0 && payload != 0x7f) {
+        throw LoaderError(context + ": SLEB128 value overflows 64 bits");
+      }
+      result |= (payload & 1U) << 63;
+    } else {
+      result |= payload << shift;
+    }
+    if ((byte & 0x80U) == 0) {
+      if (index < 9) {
+        shift += 7;
+        if ((byte & 0x40U) != 0) result |= ~uint64_t(0) << shift;
+      }
+      return result;
+    }
+    shift += 7;
+  }
+  throw LoaderError(context + ": SLEB128 value is too long");
+}
+
+bool checked_add_i64(int64_t left, int64_t right, int64_t& out) {
+  if ((right > 0 && left > std::numeric_limits<int64_t>::max() - right) ||
+      (right < 0 && left < std::numeric_limits<int64_t>::min() - right)) {
+    return false;
+  }
+  out = left + right;
+  return true;
+}
+
+bool checked_add_offset(uint64_t offset, int64_t delta, uint64_t& out) {
+  if (delta < 0) {
+    const uint64_t magnitude = static_cast<uint64_t>(-(delta + 1)) + 1;
+    if (offset < magnitude) return false;
+    out = offset - magnitude;
+  } else {
+    const uint64_t magnitude = static_cast<uint64_t>(delta);
+    if (offset > std::numeric_limits<uint64_t>::max() - magnitude) return false;
+    out = offset + magnitude;
+  }
+  return true;
+}
+
+// Decodes one APS2 table and emits (offset, info, addend, index) for every
+// relocation. The whole stream is validated as it is decoded, so callers can
+// run one validation pass with a no-op callback before applying anything.
+template <typename Emit>
+void decode_aps2_relocations(const uint8_t* table, size_t table_size,
+                             const std::string& context, Emit&& emit) {
+  if (table_size < 4 || std::memcmp(table, "APS2", 4) != 0) {
+    throw LoaderError(context + ": bad APS2 signature");
+  }
+  size_t cursor = 4;
+  auto decode = [&]() { return decode_sleb128(table, table_size, cursor, context); };
+  const uint64_t count_bits = decode();
+  if (static_cast<int64_t>(count_bits) < 0) {
+    throw LoaderError(context + ": negative relocation count");
+  }
+  if (count_bits > kAps2MaxRelocations) {
+    throw LoaderError(context + ": unreasonably large relocation count");
+  }
+  const uint64_t count = count_bits;
+  uint64_t offset = decode();
+  if (count == 0) return;
+
+  uint64_t processed = 0;
+  uint64_t info = 0;
+  int64_t addend = 0;
+  while (processed < count) {
+    const uint64_t group_size_bits = decode();
+    if (static_cast<int64_t>(group_size_bits) <= 0) {
+      throw LoaderError(context + ": invalid group size");
+    }
+    const uint64_t group_size = group_size_bits;
+    if (group_size > count - processed) {
+      throw LoaderError(context + ": group size exceeds relocation count");
+    }
+    const uint64_t flags_bits = decode();
+    if (static_cast<int64_t>(flags_bits) < 0 ||
+        (flags_bits & ~(kAps2GroupedByInfo | kAps2GroupedByOffsetDelta |
+                        kAps2GroupedByAddend | kAps2GroupHasAddend)) != 0) {
+      throw LoaderError(context + ": invalid group flags");
+    }
+    const uint64_t flags = flags_bits;
+    if ((flags & kAps2GroupedByAddend) != 0 && (flags & kAps2GroupHasAddend) == 0) {
+      throw LoaderError(context + ": grouped addend without addend flag");
+    }
+    int64_t group_offset_delta = 0;
+    if ((flags & kAps2GroupedByOffsetDelta) != 0) {
+      group_offset_delta = static_cast<int64_t>(decode());
+    }
+    if ((flags & kAps2GroupedByInfo) != 0) info = decode();
+    if ((flags & kAps2GroupHasAddend) == 0) {
+      addend = 0;
+    } else if ((flags & kAps2GroupedByAddend) != 0) {
+      const int64_t delta = static_cast<int64_t>(decode());
+      if (!checked_add_i64(addend, delta, addend)) {
+        throw LoaderError(context + ": relocation addend overflows");
+      }
+    }
+    for (uint64_t i = 0; i < group_size; ++i) {
+      int64_t offset_delta = group_offset_delta;
+      if ((flags & kAps2GroupedByOffsetDelta) == 0) {
+        offset_delta = static_cast<int64_t>(decode());
+      }
+      uint64_t next_offset = 0;
+      if (!checked_add_offset(offset, offset_delta, next_offset)) {
+        throw LoaderError(context + ": relocation offset overflows");
+      }
+      offset = next_offset;
+      if ((flags & kAps2GroupedByInfo) == 0) info = decode();
+      if ((flags & kAps2GroupHasAddend) != 0 && (flags & kAps2GroupedByAddend) == 0) {
+        const int64_t delta = static_cast<int64_t>(decode());
+        if (!checked_add_i64(addend, delta, addend)) {
+          throw LoaderError(context + ": relocation addend overflows");
+        }
+      }
+      emit(offset, info, addend, processed);
+      ++processed;
+    }
+  }
+}
+
 }  // namespace
 
 LoadGroup::LoadGroup(std::vector<ContainerInput> inputs, LoadOptions options)
@@ -621,6 +761,39 @@ void LoadGroup::apply_relr(size_t image_index) {
   }
 }
 
+void LoadGroup::apply_android_rela(size_t image_index) {
+  const DynamicTables& tables = images_[image_index].tables();
+  if (tables.android_rela_size == 0) return;
+  const GuestImage& image = images_[image_index];
+  const std::string context = image.name() + " DT_ANDROID_RELA";
+  if (tables.android_rela_vaddr == 0 || tables.android_rela_size < 4) {
+    throw LoaderError(context + ": invalid APS2 table");
+  }
+  if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+    if (tables.android_rela_size > std::numeric_limits<size_t>::max()) {
+      throw LoaderError(context + ": APS2 table is unreasonably large");
+    }
+  }
+  const size_t table_size = static_cast<size_t>(tables.android_rela_size);
+  const uint8_t* table = nullptr;
+  try {
+    table = containers_[image_index].guest_pointer(tables.android_rela_vaddr,
+                                                   tables.android_rela_size);
+  } catch (const LoaderError& error) {
+    throw LoaderError(context + ": " + error.what());
+  }
+  // Validate the full stream before the first write.
+  decode_aps2_relocations(table, table_size, context,
+                          [](uint64_t, uint64_t, int64_t, uint64_t) {});
+  decode_aps2_relocations(table, table_size, context,
+                          [&](uint64_t offset, uint64_t info, int64_t addend,
+                              uint64_t index) {
+                            apply_rela_entry(image_index, offset, info, addend,
+                                             "DT_ANDROID_RELA", index);
+                            relocation_stats_.aps2++;
+                          });
+}
+
 void LoadGroup::apply_relocations(size_t image_index) {
   const DynamicTables& tables = images_[image_index].tables();
   if ((tables.rela_size % sizeof(Elf64Rela)) != 0 ||
@@ -632,6 +805,7 @@ void LoadGroup::apply_relocations(size_t image_index) {
   apply_rela_table(image_index, tables.jmprel_vaddr, tables.jmprel_size, sizeof(Elf64Rela),
                    "DT_JMPREL");
   apply_relr(image_index);
+  apply_android_rela(image_index);
 }
 
 void LoadGroup::collect_init_functions() {
