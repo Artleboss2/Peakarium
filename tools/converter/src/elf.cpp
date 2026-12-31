@@ -635,6 +635,10 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
                 break;
             }
             const uint32_t word = le32(b, offset);
+            if (a64::uses_x18(word)) {
+                if (analysis.x18_uses == 0) analysis.first_x18 = vaddr;
+                ++analysis.x18_uses;
+            }
             if (a64::is_mrs_tpidr_el0(word)) {
                 const unsigned reg = a64::mrs_register(word);
                 if (reg == 31) {
@@ -665,6 +669,13 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
         elf.reasons.push_back("svc instruction with a non-zero immediate is not supported (" +
                               std::to_string(unsupported_svc) + " sites, first at " +
                               hex(first_unsupported_svc) + ")");
+    }
+    if (analysis.x18_uses != 0) {
+        elf.reasons.push_back(
+            "x18 is reserved on iOS and not rewritten yet (" +
+            std::to_string(analysis.x18_uses) +
+            (analysis.x18_uses == 1 ? " use, first at " : " uses, first at ") +
+            hex(analysis.first_x18) + ")");
     }
     return analysis;
 }
