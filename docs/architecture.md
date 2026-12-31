@@ -114,23 +114,33 @@ An Android `.so` and a Darwin dylib use the same instruction set, so the code
 mostly stays as is. The exceptions are rewritten at fixed sites, in code
 ranges that `.eh_frame` marks as functions:
 
-- **Thread pointer**: `mrs xN, TPIDR_EL0` and `msr TPIDR_EL0, xN` become
-  branches to an island that reads or writes the guest thread pointer in the
-  Darwin TSD array, slot 6 (offset 48 from `TPIDRRO_EL0` with the low three
-  bits cleared). The slot is reserved by Peakarium's runtime; `mrs xzr` sites
-  become `nop`.
+- **Thread pointer**: Darwin TSD slot 6 (offset 48 from `TPIDRRO_EL0` with the
+  low three bits cleared) holds a pointer to Peakarium's per-thread block:
+  guest `TPIDR_EL0` at offset 0, guest `x18` at offset 8, save stack top at
+  offset 16. `mrs xN, TPIDR_EL0` and `msr TPIDR_EL0, xN` become branches to
+  islands that read or write the guest thread pointer in the block; `mrs xzr`
+  sites become `nop`. Moves through `x18` use combined islands that move the
+  value between block offsets 0 and 8.
 - **Syscalls**: `svc #0` becomes a branch to an island that calls the syscall
   layer through a pointer in the container metadata and keeps Linux's error
   convention. The island preserves x16 and LR (x30), which `blr` overwrites.
 - **`x18`**: on iOS the kernel clears `x18`; code that uses it as a general
   register (older NDK builds) must move each use into an island. Converter v0
-  detects baseline A64 `x18` uses and refuses the library; rewriting is not
-  implemented yet. SVE and SME encodings are not decoded; any SVE/SME
-  instruction is refused because the A13 does not implement them.
+  rewrites baseline A64 `x18` uses: a small island substitutes a scratch
+  register for every `x18` GPR field and keeps the guest value in block offset
+  8; a big island does the same with the guest SP restored first (and saves
+  scratch registers in the block save area) when the instruction names an
+  SP/XZR field; conditional branches test the scratch and branch to a local
+  restore stub; PC-relative forms (`adr`, `adrp`, `ldr` literal) get their
+  immediate adjusted for the island address. `x18` uses in branch
+  instructions, implicit pair/list instructions (`casp`, `rcwcasp`, LS64) and
+  `TPIDRRO_EL0` accesses are refused.
+  SVE and SME encodings are not decoded; any SVE/SME instruction is refused
+  because the A13 does not implement them.
 - **Page size**: libraries aligned for 4 KiB pages are shifted as a whole for
   16 KiB pages (guest address `V` sits at container address `V + 0x4000`).
-- **Refused**: text relocations, `svc` with a non-zero immediate, baseline
-  A64 `x18` general-register uses (until the rewrite pass lands), SVE/SME
+- **Refused**: text relocations, `svc` with a non-zero immediate, `x18` uses in
+  branch, multi-register and unsupported thread-pointer instructions, SVE/SME
   instruction words (not supported on the A13), writable-and-executable
   segments, missing or malformed function metadata, overlapping segments, and
   branches out of reach. The report lists every reason at once. The scan runs
