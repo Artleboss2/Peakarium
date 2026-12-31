@@ -77,6 +77,11 @@ uint32_t substitute_x18_fields(uint32_t word, const X18Info& info, unsigned reg)
 // longer fits the immediate field.
 bool rewrite_x18_instruction(uint32_t word, const X18Info& info, unsigned reg,
                              uint64_t old_pc, uint64_t new_pc, uint32_t& out);
+// Guest-to-runtime target of an ADR/ADRP/LDR-literal instruction at old_pc; for
+// ADRP the result is the 4 KiB page base. Returns false if the address is
+// outside the 64-bit range.
+bool x18_pc_relative_target(uint32_t word, X18PcRelative which, uint64_t old_pc,
+                            uint64_t& target);
 
 // True when any GPR field selected in field_bits holds value (for example 31
 // for SP/XZR).
@@ -214,6 +219,16 @@ inline bool cond_branch_target(uint64_t site_vaddr, uint32_t word, uint64_t& tar
         if (site_vaddr < magnitude) return false;
         target = site_vaddr - magnitude;
     }
+    return true;
+}
+
+// LDR literal rewritten as a register-indirect load [Xn]. opc is bits 31:30 of
+// the original literal word: 0 = LDR Wt, 1 = LDR Xt, 2 = LDRSW Xt.
+inline bool ldr_literal_load(unsigned opc, unsigned rt, unsigned rn, uint32_t& out) {
+    const uint32_t base = opc == 0u ? 0xB9400000U : opc == 1u ? 0xF9400000U :
+                          opc == 2u ? 0xB9800000U : 0U;
+    if (base == 0u) return false;
+    out = base | ((rn & 31U) << 5) | (rt & 31U);
     return true;
 }
 
