@@ -46,7 +46,13 @@ def format_report(report: ApkReport) -> str:
     lines.append(
         f"  sdk           min {report.min_sdk or '?'} / target {report.target_sdk or '?'}"
     )
-    lines.append(f"  label         {report.label or '(reference or missing)'}")
+    if report.label:
+        label_text = report.label
+    elif report.label_reference is not None:
+        label_text = f"(unresolved resource @{report.label_reference:#010x})"
+    else:
+        label_text = "(missing)"
+    lines.append(f"  label         {label_text}")
     lines.append(f"  launcher      {report.main_activity or '(none found)'}")
     abis = ", ".join(report.abis) if report.abis else "(no native code)"
     lines.append(f"  abis          {abis}")
@@ -125,8 +131,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="peakarium",
         description=(
-            "Peakarium build-time tools: inspect an APK, build an unsigned IPA "
-            "and stage signing-gate IPAs."
+            "Peakarium build-time tools: inspect an APK, build an unsigned IPA, "
+            "stage signing-gate IPAs and serve the local upload desk."
         ),
     )
     parser.add_argument("--version", action="version", version=f"peakarium {__version__}")
@@ -202,6 +208,51 @@ def build_parser() -> argparse.ArgumentParser:
         default=_REPO_ROOT / "xtool" / "Peakarium-signing-gate.ipa",
         help="unsigned IPA to write (default: %(default)s).",
     )
+    desk_parser = subparsers.add_parser(
+        "desk",
+        help="Serve a local page with an APK upload button that builds an unsigned IPA.",
+    )
+    desk_parser.add_argument(
+        "--app",
+        type=Path,
+        default=_REPO_ROOT / "xtool" / "Peakarium.app",
+        help="xtool-built app bundle (default: %(default)s).",
+    )
+    desk_parser.add_argument(
+        "--converter",
+        type=Path,
+        default=_REPO_ROOT / "tools" / "converter" / "build" / "peakarium-converter",
+        help="converter binary (default: %(default)s).",
+    )
+    desk_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=_REPO_ROOT / "xtool",
+        help="directory for the generated IPA (default: %(default)s).",
+    )
+    desk_parser.add_argument(
+        "--graphics",
+        choices=GRAPHICS_BACKENDS,
+        default="angle-metal",
+        help="graphics backend written to peakarium.json (default: %(default)s).",
+    )
+    desk_parser.add_argument(
+        "--entry-library",
+        metavar="NAME",
+        default=None,
+        help="arm64-v8a library to record as the entry library.",
+    )
+    desk_parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="loopback port to listen on (default: %(default)s).",
+    )
+    desk_parser.add_argument(
+        "--no-open",
+        action="store_true",
+        help="do not open the default browser.",
+    )
     return parser
 
 
@@ -245,5 +296,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"peakarium: {error}", file=sys.stderr)
             return 2
         print(format_signing_gate_report(report))
+        return 0
+    if args.command == "desk":
+        from .desk import serve
+
+        try:
+            serve(
+                app=args.app,
+                converter=args.converter,
+                output_dir=args.output_dir,
+                graphics=args.graphics,
+                entry_library=args.entry_library,
+                port=args.port,
+                open_browser=not args.no_open,
+            )
+        except (OSError, ValueError) as error:
+            print(f"peakarium: {error}", file=sys.stderr)
+            return 2
         return 0
     return 2
