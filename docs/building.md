@@ -9,6 +9,12 @@ engine and the full probe app do not exist yet. The signing gate still has to
 be built, signed with Sideloadly, and checked on the iPhone 11 as described
 below.
 
+<p align="center">
+  <img src="images/building-flow.svg" alt="Five steps: prepare the Mac, clone and check, build the shell, stage the signing gate IPA, and check on the iPhone 11" width="100%">
+</p>
+
+`Prepare → clone + check → build shell → signing gate → Sideloadly → iPhone check`
+
 ## One thing about xtool and Xcode
 
 On macOS, xtool does not remove the need for the iOS SDK and the Swift
