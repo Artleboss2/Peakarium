@@ -25,6 +25,11 @@ inline bool is_svc(uint32_t word) {
     return (word & 0xFFE0001FU) == 0xD4000001U;
 }
 inline unsigned svc_immediate(uint32_t word) { return (word >> 5) & 0xFFFFU; }
+
+// True when the instruction reads or writes x18 as a general-purpose register.
+// Apple reserves x18 on iOS; baseline A64 encodings are decoded, SVE and SME
+// are not. Encodings that are unallocated may still report true.
+bool uses_x18(uint32_t word);
 inline unsigned mrs_register(uint32_t word) { return word & 31U; }
 inline unsigned msr_register(uint32_t word) { return word & 31U; }
 
