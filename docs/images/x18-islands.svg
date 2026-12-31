@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
+  <title id="title">x18 rewriting islands</title>
+  <desc id="desc">A rewritten x18 site branches to a signed Mach-O island and returns, with the per-thread block layout and the five island variants used by converter v0.</desc>
+  <defs>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8590C"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="720" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">x18 rewriting — islands at a glance</text>
+    <text x="48" y="84" font-size="14" fill="#555555">Guest x18 lives in a per-thread block. Each site branches to a signed island and comes back.</text>
+
+    <!-- Legend -->
+    <rect x="806" y="42" width="13" height="13" fill="#E8590C"/>
+    <text x="827" y="53" font-size="12" fill="#333333">Branch</text>
+    <rect x="900" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="921" y="53" font-size="12" fill="#333333">Island instruction</text>
+    <rect x="1048" y="42" width="13" height="13" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="1069" y="53" font-size="12" fill="#333333">Guest code</text>
+
+    <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Left top panel -->
+    <rect x="48" y="130" width="560" height="330" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="72" y="160" font-size="11.5" font-weight="700" letter-spacing="1.1">SITE → ISLAND → BACK</text>
+
+    <rect x="72" y="184" width="180" height="112" rx="8" fill="#FAFAF8" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="204" font-size="10" font-weight="700" fill="#666666" letter-spacing="1">GUEST CODE</text>
+    <text x="88" y="234" font-size="11.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace" fill="#555555">0x1000</text>
+    <text x="145" y="234" font-size="11.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace" fill="#E8590C">B island</text>
+    <text x="88" y="260" font-size="11.5" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace" fill="#555555">0x1004  next</text>
+    <text x="88" y="284" font-size="9.8" fill="#666666">site replaced in place</text>
+
+    <rect x="310" y="178" width="272" height="252" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="326" y="198" font-size="10" font-weight="700" fill="#666666" letter-spacing="1">SIGNED ISLAND</text>
+    <text x="566" y="198" font-size="9.5" fill="#666666" text-anchor="end">__PEAKARIUM_TEXT · r-x</text>
+    <text x="326" y="214" font-size="9" font-weight="700" fill="#666666" letter-spacing="0.8">SMALL FLOW</text>
+
+    <g font-size="11" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">
+      <text x="326" y="238">1  save scratch (B, V)</text>
+      <text x="326" y="260">2  load block pointer · TSD slot 6</text>
+      <text x="326" y="282">3  load guest x18 · block + 8</text>
+      <text x="326" y="304">4  run rewritten instruction</text>
+      <text x="326" y="326">5  store guest x18 · block + 8</text>
+      <text x="326" y="348">6  restore scratch (B, V)</text>
+      <text x="326" y="370" fill="#E8590C" font-weight="700">7  B site + 4</text>
+    </g>
+    <text x="326" y="390" font-size="8.8" fill="#666666">Big saves A/B/V in a 32-byte block chunk.</text>
+    <text x="326" y="403" font-size="8.8" fill="#666666">LDR literal adds ADRP+ADD and reloads block.</text>
+    <text x="326" y="416" font-size="8.8" fill="#666666">Conditional branches; ADR/ADRP skips step 3.</text>
+
+    <!-- Orange branch arrows -->
+    <path d="M 254 232 L 302 232" fill="none" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <path d="M 310 272 L 280 272 L 280 258 L 256 258" fill="none" stroke="#E8590C" stroke-width="1.8" marker-end="url(#arrow-orange)"/>
+    <text x="281" y="308" font-size="9.5" fill="#E8590C" text-anchor="middle">B site+4</text>
+
+    <text x="72" y="436" font-size="10.5" fill="#555555">Branch range: ±128 MiB from site to island and back.</text>
+
+    <!-- Left bottom panel: block -->
+    <rect x="48" y="480" width="560" height="170" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="72" y="508" font-size="11.5" font-weight="700" letter-spacing="1.1">PER-THREAD BLOCK · 1024 B</text>
+    <text x="72" y="526" font-size="10.5" fill="#555555">TSD slot 6 (offset 48 from TPIDRRO_EL0 &amp; ~7) points to the block.</text>
+
+    <rect x="72" y="540" width="512" height="54" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <line x1="182" y1="540" x2="182" y2="594" stroke="#CFCFCB" stroke-width="1"/>
+    <line x1="292" y1="540" x2="292" y2="594" stroke="#CFCFCB" stroke-width="1"/>
+    <line x1="422" y1="540" x2="422" y2="594" stroke="#CFCFCB" stroke-width="1"/>
+    <g text-anchor="middle">
+      <text x="127" y="560" font-size="11" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">+0</text>
+      <text x="127" y="578" font-size="10.3">guest TP</text>
+      <text x="237" y="560" font-size="11" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">+8</text>
+      <text x="237" y="578" font-size="10.3" font-weight="700">guest x18</text>
+      <text x="357" y="560" font-size="11" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">+16</text>
+      <text x="357" y="578" font-size="10.3">save stack top</text>
+      <text x="503" y="560" font-size="11" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">+24 … +1023</text>
+      <text x="503" y="578" font-size="10.3">save area · 1000 B</text>
+    </g>
+    <text x="72" y="626" font-size="10.5" fill="#555555">Big islands reserve a 32-byte chunk; nested uses stay isolated.</text>
+
+    <!-- Right panel variants -->
+    <rect x="632" y="130" width="520" height="520" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="656" y="160" font-size="11.5" font-weight="700" letter-spacing="1.1">ISLAND VARIANTS</text>
+    <text x="656" y="178" font-size="10.5" fill="#555555">Fixed counts, packed in site order inside __PEAKARIUM_TEXT.</text>
+
+    <rect x="656" y="194" width="472" height="96" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="674" y="217" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">SMALL</text>
+    <text x="1110" y="217" font-size="11" fill="#555555" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">9 instr · 36 B</text>
+    <text x="674" y="239" font-size="11">Scratch B/V · no GPR field equals 31.</text>
+    <text x="674" y="259" font-size="10.4" fill="#555555">save → load block · x18 → run rewritten → store → restore → B</text>
+
+    <rect x="656" y="302" width="472" height="96" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="674" y="325" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">BIG</text>
+    <text x="1110" y="325" font-size="11" fill="#555555" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">22 instr · 88 B</text>
+    <text x="674" y="347" font-size="11">GPR field = 31 (SP/XZR) · guest SP restored before the instruction.</text>
+    <text x="674" y="367" font-size="10.4" fill="#555555">stack save → block save chunk → rewritten with original SP → restore</text>
+
+    <rect x="656" y="410" width="472" height="96" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="674" y="433" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">CONDITIONAL</text>
+    <text x="1110" y="433" font-size="11" fill="#555555" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">10 instr · 40 B</text>
+    <text x="674" y="455" font-size="11">CBZ / CBNZ / TBZ / TBNZ testing x18.</text>
+    <text x="674" y="475" font-size="10.4" fill="#555555">local taken stub → restore B/V → B target or site + 4</text>
+
+    <rect x="656" y="518" width="472" height="96" rx="10" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="674" y="541" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PC-RELATIVE</text>
+    <text x="1110" y="541" font-size="10.8" fill="#555555" text-anchor="end" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">9 / 36 B · 14 / 56 B</text>
+    <text x="674" y="563" font-size="11">ADR / ADRP destination x18 → 9 instructions.</text>
+    <text x="674" y="583" font-size="10.4" fill="#555555">LDR literal x18 → 14 instructions; target rebuilt with ADRP + ADD</text>
+
+    <text x="656" y="636" font-size="10.5" fill="#555555">Refused: branch-register · implicit pairs · TPIDRRO_EL0 x18 · SVE/SME.</text>
+
+    <text x="600" y="696" font-size="11.5" fill="#555555" text-anchor="middle">x18 is never kept in Apple's reserved x18 register — the per-thread block owns it.</text>
+  </g>
+</svg>
