@@ -191,6 +191,9 @@ int linux_errno_from_host(int error) {
 #ifdef EPIPE
         case EPIPE: return static_cast<int>(linux_abi::kEpipe);
 #endif
+#ifdef EDOM
+        case EDOM: return static_cast<int>(linux_abi::kEdom);
+#endif
 #ifdef ERANGE
         case ERANGE: return static_cast<int>(linux_abi::kErange);
 #endif
@@ -212,8 +215,29 @@ int linux_errno_from_host(int error) {
 #ifdef ENOTSOCK
         case ENOTSOCK: return static_cast<int>(linux_abi::kEnotsock);
 #endif
+#ifdef EDESTADDRREQ
+        case EDESTADDRREQ: return static_cast<int>(linux_abi::kEdestaddrreq);
+#endif
+#ifdef EMSGSIZE
+        case EMSGSIZE: return static_cast<int>(linux_abi::kEmsgsize);
+#endif
+#ifdef EPROTOTYPE
+        case EPROTOTYPE: return static_cast<int>(linux_abi::kEprototype);
+#endif
+#ifdef ENOPROTOOPT
+        case ENOPROTOOPT: return static_cast<int>(linux_abi::kEnoprotoopt);
+#endif
+#ifdef EPROTONOSUPPORT
+        case EPROTONOSUPPORT: return static_cast<int>(linux_abi::kEprotonosupport);
+#endif
+#ifdef ESOCKTNOSUPPORT
+        case ESOCKTNOSUPPORT: return static_cast<int>(linux_abi::kEsocktnosupport);
+#endif
 #ifdef EOPNOTSUPP
         case EOPNOTSUPP: return static_cast<int>(linux_abi::kEopnotsupp);
+#endif
+#ifdef EPFNOSUPPORT
+        case EPFNOSUPPORT: return static_cast<int>(linux_abi::kEpfnosupport);
 #endif
 #ifdef EAFNOSUPPORT
         case EAFNOSUPPORT: return static_cast<int>(linux_abi::kEafnosupport);
@@ -221,14 +245,62 @@ int linux_errno_from_host(int error) {
 #ifdef EADDRINUSE
         case EADDRINUSE: return static_cast<int>(linux_abi::kEaddrinuse);
 #endif
+#ifdef EADDRNOTAVAIL
+        case EADDRNOTAVAIL: return static_cast<int>(linux_abi::kEaddrnottavail);
+#endif
+#ifdef ENETDOWN
+        case ENETDOWN: return static_cast<int>(linux_abi::kEnetdown);
+#endif
+#ifdef ENETUNREACH
+        case ENETUNREACH: return static_cast<int>(linux_abi::kEnetunreach);
+#endif
+#ifdef ENETRESET
+        case ENETRESET: return static_cast<int>(linux_abi::kEnetreset);
+#endif
+#ifdef ECONNABORTED
+        case ECONNABORTED: return static_cast<int>(linux_abi::kEconnaborted);
+#endif
+#ifdef ECONNRESET
+        case ECONNRESET: return static_cast<int>(linux_abi::kEconnreset);
+#endif
+#ifdef ENOBUFS
+        case ENOBUFS: return static_cast<int>(linux_abi::kEnobufs);
+#endif
+#ifdef EISCONN
+        case EISCONN: return static_cast<int>(linux_abi::kEisconn);
+#endif
+#ifdef ENOTCONN
+        case ENOTCONN: return static_cast<int>(linux_abi::kEnotconn);
+#endif
+#ifdef ESHUTDOWN
+        case ESHUTDOWN: return static_cast<int>(linux_abi::kEshutdown);
+#endif
+#ifdef ETOOMANYREFS
+        case ETOOMANYREFS: return static_cast<int>(linux_abi::kEtoomanyrefs);
+#endif
 #ifdef ETIMEDOUT
         case ETIMEDOUT: return static_cast<int>(linux_abi::kEtimeout);
 #endif
 #ifdef ECONNREFUSED
         case ECONNREFUSED: return static_cast<int>(linux_abi::kEconnrefused);
 #endif
+#ifdef EHOSTDOWN
+        case EHOSTDOWN: return static_cast<int>(linux_abi::kEhostdown);
+#endif
+#ifdef EHOSTUNREACH
+        case EHOSTUNREACH: return static_cast<int>(linux_abi::kEhostunreach);
+#endif
+#ifdef EALREADY
+        case EALREADY: return static_cast<int>(linux_abi::kEalready);
+#endif
 #ifdef EINPROGRESS
         case EINPROGRESS: return static_cast<int>(linux_abi::kEinprogress);
+#endif
+#ifdef ESTALE
+        case ESTALE: return static_cast<int>(linux_abi::kEstale);
+#endif
+#ifdef EDQUOT
+        case EDQUOT: return static_cast<int>(linux_abi::kEdquot);
 #endif
 #ifdef ECANCELED
         case ECANCELED: return static_cast<int>(linux_abi::kEcanceled);
@@ -491,6 +563,23 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysMemfdCreate:
         case linux_abi::kSysReadlinkat:
             return impl_->handle_files(number, arguments);
+
+        // Sockets.
+        case linux_abi::kSysSocket:
+        case linux_abi::kSysSocketpair:
+        case linux_abi::kSysBind:
+        case linux_abi::kSysListen:
+        case linux_abi::kSysAccept:
+        case linux_abi::kSysConnect:
+        case linux_abi::kSysGetsockname:
+        case linux_abi::kSysGetpeername:
+        case linux_abi::kSysSendto:
+        case linux_abi::kSysRecvfrom:
+        case linux_abi::kSysSetsockopt:
+        case linux_abi::kSysGetsockopt:
+        case linux_abi::kSysShutdown:
+        case linux_abi::kSysAccept4:
+            return impl_->handle_sockets(number, arguments);
 
         // Process, threads, time, futex and signals.
         case linux_abi::kSysGetpid:
