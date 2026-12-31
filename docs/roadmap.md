@@ -55,8 +55,9 @@ packages an unsigned IPA against a prebuilt xtool app bundle; the loader v0
 core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
 (`engine/syscall`, C++20, tests) cover container parsing, symbol/version
 linking, AArch64 relocations, anonymous memory, virtual files, futexes,
-clocks and minimal signal state, and sockets v0 (IPv4/IPv6 stream and
-datagram sockets, AF_UNIX socketpair). `peakarium build` also resolves the
+clocks and minimal signal state, sockets v0 (IPv4/IPv6 stream and
+datagram sockets, AF_UNIX socketpair), and ppoll/pselect6 polling.
+`peakarium build` also resolves the
 application label from `resources.arsc`, and a local `peakarium desk` page
 provides an APK upload button that runs the same one-shot build on the
 computer. Still missing: the completed signing gate
@@ -82,8 +83,9 @@ Work:
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
    signals enough for the probe and Bionic.    Host-tested v0 cores exist in
    `engine/loader` and `engine/syscall` (the socket v0 core covers IPv4/IPv6
-   stream and datagram sockets and AF_UNIX socketpair; real signal delivery,
-   sendmsg/recvmsg, poll/select and the iOS integration remain open).
+   stream and datagram sockets and AF_UNIX socketpair; ppoll and pselect6
+   cover polling; real signal delivery, sendmsg/recvmsg and the iOS
+   integration remain open).
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
