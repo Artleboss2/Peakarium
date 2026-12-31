@@ -1636,20 +1636,351 @@ void test_poll_select() {
     CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(select_pair[1])}), 0);
 }
 
+void test_sendmsg_recvmsg() {
+    Fixture f;
+    auto sendmsg = [&](int fd, const abi::LinuxMsghdr* message, std::uint32_t flags) {
+        return f.invoke(abi::kSysSendmsg,
+                        {static_cast<std::uint64_t>(fd), ptr_of(message), flags});
+    };
+    auto recvmsg = [&](int fd, abi::LinuxMsghdr* message, std::uint32_t flags) {
+        return f.invoke(abi::kSysRecvmsg,
+                        {static_cast<std::uint64_t>(fd), ptr_of(message), flags});
+    };
+    auto make_v4 = [](std::uint16_t port, unsigned char a, unsigned char b,
+                      unsigned char c, unsigned char d) {
+        std::array<unsigned char, 16> out{};
+        out[0] = 2;
+        out[1] = 0;
+        out[2] = static_cast<unsigned char>(port >> 8);
+        out[3] = static_cast<unsigned char>(port & 0xff);
+        out[4] = a;
+        out[5] = b;
+        out[6] = c;
+        out[7] = d;
+        return out;
+    };
+    auto port_of = [](const std::array<unsigned char, 16>& address) {
+        return static_cast<std::uint16_t>((static_cast<std::uint16_t>(address[2]) << 8) |
+                                           address[3]);
+    };
+
+    // Stream socketpair: scatter/gather iovecs and msghdr field updates.
+    int pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair)}),
+             0);
+    abi::LinuxIovec send_iovs[2] = {
+        {ptr_of("ab"), 2},
+        {ptr_of("cde"), 3},
+    };
+    abi::LinuxMsghdr send_header{};
+    send_header.msg_iov = ptr_of(send_iovs);
+    send_header.msg_iovlen = 2;
+    CHECK_EQ(sendmsg(pair[0], &send_header, 0), 5);
+    char first_byte[1] = {0};
+    char rest[4] = {0};
+    abi::LinuxIovec recv_iovs[2] = {
+        {ptr_of(first_byte), sizeof(first_byte)},
+        {ptr_of(rest), sizeof(rest)},
+    };
+    abi::LinuxMsghdr recv_header{};
+    recv_header.msg_iov = ptr_of(recv_iovs);
+    recv_header.msg_iovlen = 2;
+    recv_header.msg_namelen = 77;
+    recv_header.msg_controllen = 55;
+    CHECK_EQ(recvmsg(pair[1], &recv_header, 0), 5);
+    CHECK_EQ(first_byte[0], 'a');
+    CHECK(std::memcmp(rest, "bcde", 4) == 0);
+    CHECK_EQ(recv_header.msg_namelen, 77);
+    CHECK_EQ(recv_header.msg_controllen, 0);
+    CHECK_EQ(recv_header.msg_flags, 0);
+
+    // A non-empty control buffer is refused on send and ignored on receive.
+    char control[16] = {0};
+    abi::LinuxMsghdr control_send = send_header;
+    control_send.msg_control = ptr_of(control);
+    control_send.msg_controllen = sizeof(control);
+    CHECK_EQ(sendmsg(pair[0], &control_send, 0), -abi::kEnosys);
+    control_send.msg_control = 0;
+    CHECK_EQ(sendmsg(pair[0], &control_send, 0), -abi::kEfault);
+    control_send.msg_control = ptr_of(control);
+    control_send.msg_controllen = 0;
+    CHECK_EQ(sendmsg(pair[0], &control_send, 0), 5);
+    recv_header.msg_control = ptr_of(control);
+    recv_header.msg_controllen = sizeof(control);
+    CHECK_EQ(recvmsg(pair[1], &recv_header, 0), 5);
+    CHECK_EQ(recv_header.msg_control, ptr_of(control));
+    CHECK_EQ(recv_header.msg_controllen, 0);
+
+    // Empty reads, flags and argument validation.
+    CHECK_EQ(recvmsg(pair[1], &recv_header, abi::kMsgDontwait), -abi::kEagain);
+    CHECK_EQ(recvmsg(pair[1], &recv_header, abi::kMsgCmsgCloexec | abi::kMsgDontwait),
+             -abi::kEagain);
+    CHECK_EQ(sendmsg(pair[0], &send_header, 0x100), -abi::kEinval);
+    CHECK_EQ(recvmsg(pair[1], &recv_header, 0x20000000), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSendmsg, {static_cast<std::uint64_t>(pair[0]), 0, 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRecvmsg, {static_cast<std::uint64_t>(pair[1]), 0, 0}),
+             -abi::kEfault);
+    abi::LinuxMsghdr bad_iov_pointer = send_header;
+    bad_iov_pointer.msg_iov = 0;
+    bad_iov_pointer.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(pair[0], &bad_iov_pointer, 0), -abi::kEfault);
+    abi::LinuxIovec bad_iov{0, 1};
+    abi::LinuxMsghdr bad_iov_base = send_header;
+    bad_iov_base.msg_iov = ptr_of(&bad_iov);
+    bad_iov_base.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(pair[0], &bad_iov_base, 0), -abi::kEfault);
+    abi::LinuxIovec overflow_iov{~std::uint64_t(0), 2};
+    abi::LinuxMsghdr overflow_header = send_header;
+    overflow_header.msg_iov = ptr_of(&overflow_iov);
+    overflow_header.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(pair[0], &overflow_header, 0), -abi::kEfault);
+    std::vector<abi::LinuxIovec> too_many_iovs(abi::kUioMaxIov + 1);
+    abi::LinuxMsghdr too_many{};
+    too_many.msg_iov = ptr_of(too_many_iovs.data());
+    too_many.msg_iovlen = abi::kUioMaxIov + 1;
+    CHECK_EQ(sendmsg(pair[0], &too_many, 0), -abi::kEmsgsize);
+    CHECK_EQ(recvmsg(pair[1], &too_many, 0), -abi::kEmsgsize);
+    abi::LinuxMsghdr empty_header{};
+    CHECK_EQ(sendmsg(pair[0], &empty_header, 0), 0);
+
+    // AF_UNIX msg_name destinations are unsupported like sendto.
+    std::array<unsigned char, 16> unix_address{};
+    unix_address[0] = abi::kAfUnix;
+    abi::LinuxMsghdr unix_header{};
+    unix_header.msg_name = ptr_of(unix_address.data());
+    unix_header.msg_namelen = 2;
+    unix_header.msg_iov = ptr_of(send_iovs);
+    unix_header.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(pair[0], &unix_header, 0), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+
+    // Non-null msg_name with msg_namelen == 0 behaves like no destination.
+    int pair2[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair2)}),
+             0);
+    abi::LinuxIovec q_send_iov{ptr_of("q"), 1};
+    abi::LinuxMsghdr zero_name{};
+    zero_name.msg_name = ptr_of(unix_address.data());
+    zero_name.msg_namelen = 0;
+    zero_name.msg_iov = ptr_of(&q_send_iov);
+    zero_name.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(pair2[0], &zero_name, 0), 1);
+    char received_q = 0;
+    abi::LinuxIovec q_recv_iov{ptr_of(&received_q), 1};
+    abi::LinuxMsghdr recv_q{};
+    recv_q.msg_iov = ptr_of(&q_recv_iov);
+    recv_q.msg_iovlen = 1;
+    CHECK_EQ(recvmsg(pair2[1], &recv_q, abi::kMsgCmsgCloexec), 1);
+    CHECK_EQ(received_q, 'q');
+    CHECK_EQ(recv_q.msg_controllen, 0);
+    CHECK_EQ(recv_q.msg_flags, 0);
+    const int bare_udp = static_cast<int>(
+        f.invoke(abi::kSysSocket, {abi::kAfInet, abi::kSockDgram, 0}));
+    CHECK(bare_udp >= 0);
+    CHECK_EQ(sendmsg(bare_udp, &zero_name, 0), -abi::kEdestaddrreq);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(bare_udp)}), 0);
+    // Broken peer: -EPIPE without raising host SIGPIPE.
+    CHECK_EQ(sendmsg(pair2[0], &zero_name, 0), 1);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair2[1])}), 0);
+    CHECK_EQ(sendmsg(pair2[0], &zero_name, 0), -abi::kEpipe);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair2[0])}), 0);
+
+    // UDP loopback: msg_name source address, truncation and MSG_TRUNC.
+    const int server = static_cast<int>(
+        f.invoke(abi::kSysSocket, {abi::kAfInet, abi::kSockDgram, 0}));
+    CHECK(server >= 0);
+    std::array<unsigned char, 16> loopback = make_v4(0, 127, 0, 0, 1);
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(server), ptr_of(loopback.data()), 16}),
+             0);
+    std::array<unsigned char, 16> server_address{};
+    std::uint32_t server_address_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(server), ptr_of(server_address.data()),
+                       ptr_of(&server_address_length)}),
+             0);
+    CHECK(port_of(server_address) != 0);
+    const int client = static_cast<int>(
+        f.invoke(abi::kSysSocket, {abi::kAfInet, abi::kSockDgram, 0}));
+    CHECK(client >= 0);
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(client), ptr_of(loopback.data()), 16}),
+             0);
+    std::array<unsigned char, 16> client_address{};
+    std::uint32_t client_address_length = 16;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(client), ptr_of(client_address.data()),
+                       ptr_of(&client_address_length)}),
+             0);
+    abi::LinuxIovec udp_send_iovs[2] = {
+        {ptr_of("ud"), 2},
+        {ptr_of("p!"), 2},
+    };
+    abi::LinuxMsghdr udp_send{};
+    udp_send.msg_name = ptr_of(server_address.data());
+    udp_send.msg_namelen = 16;
+    udp_send.msg_iov = ptr_of(udp_send_iovs);
+    udp_send.msg_iovlen = 2;
+    CHECK_EQ(sendmsg(client, &udp_send, 0), 4);
+    char udp_part0[2] = {0};
+    char udp_part1[8] = {0};
+    abi::LinuxIovec udp_recv_iovs[2] = {
+        {ptr_of(udp_part0), sizeof(udp_part0)},
+        {ptr_of(udp_part1), sizeof(udp_part1)},
+    };
+    std::array<unsigned char, 16> source_address{};
+    abi::LinuxMsghdr udp_recv{};
+    udp_recv.msg_name = ptr_of(source_address.data());
+    udp_recv.msg_namelen = 16;
+    udp_recv.msg_iov = ptr_of(udp_recv_iovs);
+    udp_recv.msg_iovlen = 2;
+    CHECK_EQ(recvmsg(server, &udp_recv, 0), 4);
+    CHECK(std::memcmp(udp_part0, "ud", 2) == 0);
+    CHECK(std::memcmp(udp_part1, "p!", 2) == 0);
+    CHECK_EQ(udp_recv.msg_namelen, 16);
+    CHECK_EQ(source_address[0], 2);
+    CHECK_EQ(source_address[4], 127);
+    CHECK_EQ(source_address[7], 1);
+    CHECK_EQ(port_of(source_address), port_of(client_address));
+    CHECK_EQ(udp_recv.msg_controllen, 0);
+    CHECK_EQ(udp_recv.msg_flags, 0);
+
+    // Truncated source address still reports the full address length.
+    abi::LinuxIovec small_send_iov{ptr_of("xy"), 2};
+    abi::LinuxMsghdr small_send{};
+    small_send.msg_name = ptr_of(server_address.data());
+    small_send.msg_namelen = 16;
+    small_send.msg_iov = ptr_of(&small_send_iov);
+    small_send.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(client, &small_send, 0), 2);
+    std::array<unsigned char, 4> short_source{};
+    short_source.fill(0xAA);
+    abi::LinuxIovec small_recv_iov{ptr_of(udp_part0), sizeof(udp_part0)};
+    abi::LinuxMsghdr short_recv{};
+    short_recv.msg_name = ptr_of(short_source.data());
+    short_recv.msg_namelen = 4;
+    short_recv.msg_iov = ptr_of(&small_recv_iov);
+    short_recv.msg_iovlen = 1;
+    CHECK_EQ(recvmsg(server, &short_recv, 0), 2);
+    CHECK_EQ(short_recv.msg_namelen, 16);
+    CHECK_EQ(short_source[0], 2);
+    CHECK_EQ(short_source[2], client_address[2]);
+    CHECK_EQ(short_source[3], client_address[3]);
+
+    // Datagram truncation sets MSG_TRUNC in msg_flags and returns copied bytes.
+    abi::LinuxIovec big_send_iov{ptr_of("abcdef"), 6};
+    abi::LinuxMsghdr big_send = small_send;
+    big_send.msg_iov = ptr_of(&big_send_iov);
+    CHECK_EQ(sendmsg(client, &big_send, 0), 6);
+    char tiny[2] = {0};
+    abi::LinuxIovec tiny_iov{ptr_of(tiny), sizeof(tiny)};
+    abi::LinuxMsghdr truncated{};
+    truncated.msg_iov = ptr_of(&tiny_iov);
+    truncated.msg_iovlen = 1;
+    CHECK_EQ(recvmsg(server, &truncated, 0), 2);
+    CHECK(std::memcmp(tiny, "ab", 2) == 0);
+    CHECK((truncated.msg_flags & abi::kMsgTrunc) != 0);
+
+    // Huge iovec lengths are capped to 0x7ffff000 bytes like Linux.
+    abi::LinuxIovec huge_send_iov{ptr_of("hi"), 2};
+    abi::LinuxMsghdr huge_send = small_send;
+    huge_send.msg_iov = ptr_of(&huge_send_iov);
+    CHECK_EQ(sendmsg(client, &huge_send, 0), 2);
+    char huge_buffer[2] = {0};
+    abi::LinuxIovec huge_recv_iov{ptr_of(huge_buffer), 0xffffffffULL};
+    abi::LinuxMsghdr huge_recv{};
+    huge_recv.msg_iov = ptr_of(&huge_recv_iov);
+    huge_recv.msg_iovlen = 1;
+    CHECK_EQ(recvmsg(server, &huge_recv, 0), 2);
+    CHECK(std::memcmp(huge_buffer, "hi", 2) == 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(server)}), 0);
+
+    // IPv6 UDP loopback: msg_name conversion both ways.
+    auto make_v6 = [](std::uint16_t port) {
+        std::array<unsigned char, 28> out{};
+        out[0] = abi::kAfInet6;
+        out[1] = 0;
+        out[2] = static_cast<unsigned char>(port >> 8);
+        out[3] = static_cast<unsigned char>(port & 0xff);
+        out[23] = 1;  // ::1
+        return out;
+    };
+    auto port6_of = [](const std::array<unsigned char, 28>& address) {
+        return static_cast<std::uint16_t>((static_cast<std::uint16_t>(address[2]) << 8) |
+                                           address[3]);
+    };
+    const int v6_server = static_cast<int>(
+        f.invoke(abi::kSysSocket, {abi::kAfInet6, abi::kSockDgram, 0}));
+    CHECK(v6_server >= 0);
+    std::array<unsigned char, 28> loopback6 = make_v6(0);
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(v6_server), ptr_of(loopback6.data()), 28}),
+             0);
+    std::array<unsigned char, 28> v6_server_address{};
+    std::uint32_t v6_server_length = 28;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(v6_server),
+                       ptr_of(v6_server_address.data()), ptr_of(&v6_server_length)}),
+             0);
+    const int v6_client = static_cast<int>(
+        f.invoke(abi::kSysSocket, {abi::kAfInet6, abi::kSockDgram, 0}));
+    CHECK(v6_client >= 0);
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(v6_client), ptr_of(loopback6.data()), 28}),
+             0);
+    std::array<unsigned char, 28> v6_client_address{};
+    std::uint32_t v6_client_length = 28;
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(v6_client),
+                       ptr_of(v6_client_address.data()), ptr_of(&v6_client_length)}),
+             0);
+    abi::LinuxIovec v6_send_iov{ptr_of("6"), 1};
+    abi::LinuxMsghdr v6_send{};
+    v6_send.msg_name = ptr_of(v6_server_address.data());
+    v6_send.msg_namelen = 28;
+    v6_send.msg_iov = ptr_of(&v6_send_iov);
+    v6_send.msg_iovlen = 1;
+    CHECK_EQ(sendmsg(v6_client, &v6_send, 0), 1);
+    char v6_byte = 0;
+    abi::LinuxIovec v6_recv_iov{ptr_of(&v6_byte), 1};
+    std::array<unsigned char, 28> v6_source{};
+    abi::LinuxMsghdr v6_recv{};
+    v6_recv.msg_name = ptr_of(v6_source.data());
+    v6_recv.msg_namelen = 28;
+    v6_recv.msg_iov = ptr_of(&v6_recv_iov);
+    v6_recv.msg_iovlen = 1;
+    CHECK_EQ(recvmsg(v6_server, &v6_recv, 0), 1);
+    CHECK_EQ(v6_byte, '6');
+    CHECK_EQ(v6_recv.msg_namelen, 28);
+    CHECK_EQ(v6_source[0], abi::kAfInet6);
+    CHECK_EQ(v6_source[1], 0);
+    CHECK_EQ(v6_source[23], 1);
+    CHECK_EQ(port6_of(v6_source), port6_of(v6_client_address));
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(v6_client)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(v6_server)}), 0);
+}
+
 void test_unsupported() {
     Fixture f;
-    CHECK_EQ(f.invoke(abi::kSysSendmsg, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(abi::kSysSendmsg, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(abi::kSysRecvmsg, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysEpollCreate1, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysEpollCreate1, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysEpollCtl, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysEpollPwait, {}), -abi::kEnosys);
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
-    CHECK_EQ(f.layer->unsupported_total(), 4);
+    CHECK_EQ(f.layer->unsupported_total(), 5);
     const auto counts = f.layer->unsupported_syscalls();
-    CHECK_EQ(counts.at(abi::kSysSendmsg), 2);
-    CHECK_EQ(counts.at(abi::kSysRecvmsg), 1);
+    CHECK_EQ(counts.at(abi::kSysEpollCreate1), 2);
+    CHECK_EQ(counts.at(abi::kSysEpollCtl), 1);
+    CHECK_EQ(counts.at(abi::kSysEpollPwait), 1);
     CHECK_EQ(counts.at(139), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
-    CHECK_EQ(f.layer->unsupported_total(), 4);
+    CHECK_EQ(f.layer->unsupported_total(), 5);
     CHECK_EQ(f.invoke(96, {0}), ::getpid());  // no new unsupported entry
 }
 
@@ -2261,6 +2592,7 @@ int main() {
     test_futex();
     test_signals();
     test_sockets();
+    test_sendmsg_recvmsg();
     test_poll_select();
     test_unsupported();
     if (g_failures != 0) {
