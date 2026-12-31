@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <limits>
 #include <string>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -281,27 +282,11 @@ std::int64_t resolve_path(Impl& impl, int dirfd, const std::string& raw,
     return 0;
 }
 
-std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd) {
-    std::lock_guard<std::mutex> lock(impl.mutex);
-    const auto iterator = impl.fds.find(fd);
-    if (iterator == impl.fds.end()) return nullptr;
-    return iterator->second;
-}
-
 int lowest_free_fd_locked(Impl& impl, int minimum) {
     for (int fd = minimum; fd < 1048576; ++fd) {
         if (impl.fds.find(fd) == impl.fds.end()) return fd;
     }
     return -1;
-}
-
-int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec) {
-    std::lock_guard<std::mutex> lock(impl.mutex);
-    const int fd = lowest_free_fd_locked(impl, 0);
-    if (fd < 0) return -1;
-    impl.fds.emplace(fd, std::move(file));
-    impl.fd_cloexec[fd] = cloexec;
-    return fd;
 }
 
 void close_fd_locked(Impl& impl, int fd) {
@@ -435,6 +420,15 @@ std::int64_t do_write(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
         file->mem_pos = end;
         return static_cast<std::int64_t>(count);
     }
+    if (file->kind == OpenFile::Kind::Socket) {
+#ifdef MSG_NOSIGNAL
+        // The syscall layer does not deliver SIGPIPE yet; keep a broken peer
+        // from terminating the runtime process and return EPIPE instead.
+        const ssize_t sent = ::send(file->host_fd, source, count, MSG_NOSIGNAL);
+        if (sent < 0) return fail_host_errno(errno);
+        return static_cast<std::int64_t>(sent);
+#endif
+    }
     const ssize_t result = ::write(file->host_fd, source, count);
     if (result < 0) return fail_host_errno(errno);
     return static_cast<std::int64_t>(result);
@@ -448,6 +442,7 @@ std::int64_t do_pread(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
+    if (file->kind == OpenFile::Kind::Socket) return -linux_abi::kEspipe;
     void* destination =
         count == 0 ? nullptr : reinterpret_cast<void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -474,6 +469,7 @@ std::int64_t do_pwrite(Impl& impl, int fd, std::uint64_t buffer, std::size_t cou
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
+    if (file->kind == OpenFile::Kind::Socket) return -linux_abi::kEspipe;
     const void* source =
         count == 0 ? nullptr : reinterpret_cast<const void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -518,6 +514,22 @@ std::int64_t writable_host_path(Impl& impl, const std::string& raw_virtual,
 }
 
 }  // namespace
+
+std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd) {
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    const auto iterator = impl.fds.find(fd);
+    if (iterator == impl.fds.end()) return nullptr;
+    return iterator->second;
+}
+
+int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec) {
+    std::lock_guard<std::mutex> lock(impl.mutex);
+    const int fd = lowest_free_fd_locked(impl, 0);
+    if (fd < 0) return -1;
+    impl.fds.emplace(fd, std::move(file));
+    impl.fd_cloexec[fd] = cloexec;
+    return fd;
+}
 
 std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args) {
     if (number == linux_abi::kSysOpenat) {
@@ -693,7 +705,9 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         const int whence = static_cast<int>(args[2]);
         auto file = lookup_fd(*this, fd);
         if (!file) return -linux_abi::kEbadf;
-        if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEspipe;
+        if (file->kind == OpenFile::Kind::Directory || file->kind == OpenFile::Kind::Socket) {
+            return -linux_abi::kEspipe;
+        }
         if (whence < 0 || whence > 2) return -linux_abi::kEinval;
         if (file->kind == OpenFile::Kind::Memfd) {
             std::lock_guard<std::mutex> lock(mutex);
@@ -1032,7 +1046,9 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         if (command == linux_abi::kFSetfl) {
             const std::uint64_t changeable = linux_abi::kOAppend | linux_abi::kONonblock;
             file->linux_flags = (file->linux_flags & ~changeable) | (argument & changeable);
-            if (file->kind == OpenFile::Kind::HostFile && file->host_fd >= 0) {
+            if ((file->kind == OpenFile::Kind::HostFile ||
+                 file->kind == OpenFile::Kind::Socket) &&
+                file->host_fd >= 0) {
                 int host_flags = 0;
 #ifdef O_APPEND
                 if ((file->linux_flags & linux_abi::kOAppend) != 0) host_flags |= O_APPEND;
