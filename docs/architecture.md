@@ -1,7 +1,7 @@
 # Architecture
 
 Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`)
-exists; paths marked "planned" do not exist yet.
+and the signing gate harness exist; paths marked "planned" do not exist yet.
 
 ## Decisions
 
@@ -33,8 +33,11 @@ APK ──► peakarium inspect ──► plan
                      Peakarium-<package>.ipa ──► Sideloadly signs & installs
 ```
 
-`peakarium` is a Python 3 command-line tool (standard library only). Heavy
-conversion code will be a separate native tool called by it.
+`peakarium` is a Python 3 command-line tool (standard library only). Today it
+inspects APKs (`inspect`) and stages the milestone 1 signing-gate IPA
+(`signing-gate`: convert the probe fixture, add `Frameworks/libprobe.dylib`,
+and zip the xtool-built app). Heavy conversion code is the separate native
+tool called by it. `peakarium build` is still planned.
 
 Stages of `peakarium build` (planned, milestone 1):
 
@@ -89,9 +92,12 @@ avoids delivering a Darwin signal inside host frameworks.
 
 ### App shell (`Sources/Peakarium`, `Sources/PeakariumCore`)
 
-- `PeakariumApp`: one window, one `LaunchState`.
+- `PeakariumApp`: one window, one `LaunchState`; when
+  `Frameworks/libprobe.dylib` is present it runs the milestone 1 signing gate
+  and hands the `dlopen` result to `HomeView`.
 - `HomeView`: shows no application, a ready application, or an incompatible
-  manifest. Later it gains Start, a frame-rate counter, and Quit.
+  manifest; when present it also shows the signing gate line. Later it gains
+  Start, a frame-rate counter, and Quit.
 - `PeakariumCore`: `EmbeddedApp` (the manifest model), `LaunchState`, schema
   checks. Platform-independent, tested with `swift test`.
 - The shell never holds Android logic.
