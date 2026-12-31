@@ -3,7 +3,7 @@
 Each milestone ends with a check on the iPhone 11. A crash or a black screen
 is a failure, not a rough edge.
 
-## Milestone 0 - Foundation (this tree)
+## Milestone 0 - Foundation (done)
 
 What exists now:
 
@@ -28,12 +28,23 @@ Android breadth. A self-built "Peakarium Probe" (NDK, arm64, no Java logic)
 draws a rotating colored triangle with OpenGL ES 2, plays a short tone, logs
 one line, and reacts to touch.
 
+Status: started. Converter v0 exists in `tools/converter` (C++20, `make`,
+tests). It reads an AArch64 `ET_DYN` shared object, finds function ranges in
+`.eh_frame` and the symbol tables, rewrites every `mrs`/`msr TPIDR_EL0` and
+`svc #0` into per-site islands in a separate RX segment, refuses text
+relocations, malformed metadata, unsupported `svc` immediates and missing
+function ranges with all reasons at once, and writes the Mach-O dylib
+container v0 (`docs/container-format.md`). It is tested on this machine,
+including two real clang/ld.lld fixtures; it has not been loaded on the
+iPhone yet. Still missing: `x18` detection, the signing gate, loader v0,
+syscall layer v0, guest system v0, and the probe pipeline.
+
 Work:
 
 1. Converter v0 (native tool): read ELF arm64, rewrite `TPIDR_EL0`, `svc`,
    `x18`, align to 16 KiB, write Mach-O dylib containers; refuse the rest
    with reasons. Unit tests on small assembled fixtures for each rewrite and
-   each refusal.
+   each refusal. Done for `TPIDR_EL0` and `svc #0`; `x18` is next.
 2. Signing gate: build the probe IPA, install with Sideloadly on the iPhone
    11, confirm the app loads a converted container from `Frameworks/` with
    no JIT and no certificate import. If Sideloadly does not re-sign nested
