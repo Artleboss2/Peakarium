@@ -19,6 +19,22 @@ and checked on the iPhone 11 as described below.
 
 `Prepare → clone + check → build shell → signing gate → Sideloadly → iPhone check`
 
+## Preview the home screen before building
+
+Before building, check what the shell will show. The interactive preview
+[`ui-preview.html`](ui-preview.html) reproduces `HomeView.swift` for the five
+screen states: base IPA, signing gate loaded, signing gate failed, ready app,
+and incompatible manifest. It works in a browser without Xcode and includes
+layout guides for safe areas and margins.
+
+<p align="center">
+  <img src="images/ui-preview.png" alt="Peakarium home screen preview in five iPhone 11 states: base, signing gate loaded, signing gate failed, ready app, incompatible manifest" width="100%">
+</p>
+
+This is an HTML preview, not a capture of the compiled app. The real screen
+uses SF Pro Rounded; the preview embeds Nunito for a constant rendering on any
+computer.
+
 ## One thing about xtool and Xcode
 
 On macOS, xtool does not remove the need for the iOS SDK and the Swift
