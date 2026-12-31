@@ -31,6 +31,7 @@ constexpr std::uint64_t kSysReadv = 65;
 constexpr std::uint64_t kSysWritev = 66;
 constexpr std::uint64_t kSysPread64 = 67;
 constexpr std::uint64_t kSysPwrite64 = 68;
+constexpr std::uint64_t kSysReadlinkat = 78;
 constexpr std::uint64_t kSysNewfstatat = 79;
 constexpr std::uint64_t kSysFstat = 80;
 constexpr std::uint64_t kSysSetTidAddress = 96;
