@@ -145,6 +145,9 @@ struct DynamicTables {
   uint64_t relr_vaddr = 0;
   uint64_t relr_size = 0;
   uint64_t relr_ent = 0;
+  // DT_ANDROID_RELA / DT_ANDROID_RELASZ: APS2 packed RELA table.
+  uint64_t android_rela_vaddr = 0;
+  uint64_t android_rela_size = 0;
   uint64_t init_vaddr = 0;
   uint64_t init_array_vaddr = 0;
   uint64_t init_array_size = 0;
@@ -280,6 +283,7 @@ struct RelocationStats {
   size_t jump_slot = 0;
   size_t copy = 0;
   size_t relr = 0;
+  size_t aps2 = 0;
   size_t tls_dtprel = 0;
   size_t tls_tprel = 0;
   size_t ifunc = 0;
@@ -335,6 +339,7 @@ class LoadGroup {
   void apply_rela_entry(size_t image_index, uint64_t offset, uint64_t info, int64_t addend,
                         const char* table_name, uint64_t index);
   void apply_relr(size_t image_index);
+  void apply_android_rela(size_t image_index);
   uint64_t read_guest_u64(size_t image_index, uint64_t guest_vaddr,
                           const std::string& context) const;
   void write_guest_u64(size_t image_index, uint64_t guest_vaddr, uint64_t value,
