@@ -5,8 +5,9 @@ Mach-O dylib container that `dyld` can map on iOS. It runs on the build machine
 (macOS or Linux), never on the iPhone.
 
 Status: milestone 1, step 1. Converter v0 rewrites thread-pointer accesses and
-syscalls and writes the container. The loader that consumes the container does
-not exist yet, so the output cannot run on the iPhone at this step.
+syscalls, detects and refuses `x18` uses, and writes the container. The loader
+that consumes the container does not exist yet, so the output cannot run on
+the iPhone at this step.
 
 ## Build and test
 
@@ -18,10 +19,11 @@ make -C tools/converter
 make -C tools/converter test
 ```
 
-The tests use two prebuilt AArch64 fixtures (`tests/fixtures/libprobe.so` and
-`tests/fixtures/libprobe_stripped.so`, source `tests/fixtures/probe.c`,
-regeneration script `tests/fixtures/make-fixtures.sh` with
-clang/ld.lld/llvm-objcopy) and synthetic ELF files built by the test code.
+The tests use three prebuilt AArch64 fixtures: `tests/fixtures/libprobe.so`
+and `tests/fixtures/libprobe_stripped.so` (source `tests/fixtures/probe.c`),
+plus `tests/fixtures/libprobe_x18.so` (source `tests/fixtures/x18.s`, refused
+for its four x18 uses). Regeneration script `tests/fixtures/make-fixtures.sh`
+needs clang/ld.lld/llvm-objcopy. The tests also build synthetic ELF files.
 
 ## Usage
 
@@ -65,15 +67,24 @@ references in the function stay valid.
 - malformed `.eh_frame` or symbol tables, no function ranges, unaligned
   ranges;
 - `svc` with a non-zero immediate;
+- any use of `x18` as a general-purpose register in baseline A64 code, with
+  the use count and the address of the first one (detection only; rewriting is
+  not implemented yet);
 - a site, island or syscall slot out of branch range (±128 MiB).
 
 ## Not in v0 yet
 
-- `x18` detection and rewriting; the report says x18 is unchecked, and x18
-  code is converted silently. Build the probe without x18 usage.
+- `x18` rewriting. Baseline A64 uses of `x18` are detected and refused, so
+  such code is never converted silently, but no island pass exists yet. SVE
+  and SME encodings are not decoded, so an `x18` operand inside SVE/SME code
+  is not detected (the iPhone 11 A13 does not implement SVE/SME). Instructions
+  with fixed fields that hold 18 are not uses; non-canonical encodings may
+  still be refused.
 - Exact instruction/data separation inside a function: ranges are scanned word
   by word, so literal pools or inline data inside a function range that happen
-  to decode as one of the rewritten instructions would be rewritten.
+  to decode as a rewritten instruction would be rewritten, and a data word
+  that decodes as an `x18` use would be refused (false refusal, never a false
+  conversion).
 - Applying guest relocations; the loader owns them and touches data only.
 - The loader and the syscall helper that fills the syscall slot at run time.
 - Integration with the Python `peakarium` CLI (`peakarium build`).
