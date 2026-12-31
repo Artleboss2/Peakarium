@@ -92,7 +92,7 @@ converted libraries, the app's assets, and `peakarium.json`.
 | --- | --- | --- |
 | Sideloadly re-signs nested dylibs in `Frameworks/` | Library Validation needs every loaded library signed by the app's team. Fallback: embedded `.framework` bundles or signing with the user's own certificate before install. | First device test in milestone 1. |
 | Unity IL2CPP code layout | A public reference, Minato (Apache-2.0, public beta since November 2026), says Unity IL2CPP games "do not run reliably yet" because its converter refuses some libraries and some crash on start. Brawl Stars uses IL2CPP. | Probe and Unity milestones before Brawl Stars. |
-| `x18` and old clang code | Older Android toolchains use `x18` as a general register; iOS reserves it. Each use needs an island. | Milestone 1: converter v0 detects and refuses `x18` uses; rewriting pending. |
+| `x18` and old clang code | Older Android toolchains use `x18` as a general register; iOS reserves it. Each use needs an island. | Milestone 1: converter v0 detects and refuses `x18` uses (and refuses SVE/SME instructions); rewriting pending. |
 | Free Apple ID memory limit | Free profiles do not get the Increased Memory Limit entitlement. A 4 GiB iPhone 11 with a large game may be tight. | Milestone 3 measurement. |
 | Login and integrity | The Android version may want Google Play Games or integrity checks. Peakarium does not bypass them; guest play or a web login must be enough. | Milestone 3. |
 | Graphics translation cost | ANGLE (OpenGL ES on Metal) and MoltenVK (Vulkan on Metal) add CPU work; A13 has headroom but must be measured. | Milestone 1 (frames per second), milestone 3 (game). |
