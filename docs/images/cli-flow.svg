@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">peakarium CLI commands</title>
+  <desc id="desc">The peakarium CLI has two build-time commands: inspect reads an APK and reports manifest and native facts; signing-gate converts the probe fixture and stages an unsigned IPA with Frameworks/libprobe.dylib.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#E8590C"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="560" fill="#FFFFFF"/>
+  <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
+
+    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">peakarium CLI — inspect and signing gate</text>
+    <text x="48" y="84" font-size="14" fill="#555555">Python 3 standard library only. Build-time tools run on the computer, never on the iPhone.</text>
+
+    <!-- Legend -->
+    <rect x="690" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="711" y="53" font-size="12" fill="#333333">Inputs</text>
+    <rect x="776" y="42" width="13" height="13" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="797" y="53" font-size="12" fill="#333333">Converter</text>
+    <rect x="884" y="42" width="13" height="13" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="905" y="53" font-size="12" fill="#333333">xtool app</text>
+    <rect x="986" y="42" width="13" height="13" fill="#0B0B0B"/>
+    <text x="1007" y="53" font-size="12" fill="#333333">Output IPA</text>
+
+    <line x1="48" y1="104" x2="1152" y2="104" stroke="#0B0B0B" stroke-width="1"/>
+
+    <!-- Left panel: inspect -->
+    <rect x="48" y="128" width="520" height="360" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="72" y="158" font-size="11.5" font-weight="700" letter-spacing="1.1">INSPECT · APK FACTS</text>
+    <text x="544" y="158" font-size="10" fill="#666666" text-anchor="end">read-only</text>
+    <text x="72" y="178" font-size="10.8" fill="#333333" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">python3 -m peakarium inspect app.apk [--json]</text>
+
+    <rect x="72" y="194" width="464" height="42" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="90" y="212" font-size="12.5" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">app.apk</text>
+    <text x="90" y="228" font-size="10" fill="#555555">Android package · binary AndroidManifest.xml</text>
+    <line x1="304" y1="236" x2="304" y2="250" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="72" y="252" width="464" height="42" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="90" y="270" font-size="12" font-weight="700">AndroidManifest.xml parser</text>
+    <text x="90" y="286" font-size="10" fill="#555555">UTF-8 / UTF-16 pools · attribute resource IDs</text>
+    <line x1="184" y1="294" x2="184" y2="308" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="424" y1="294" x2="424" y2="308" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="72" y="310" width="224" height="72" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="88" y="330" font-size="11.5" font-weight="700">Manifest facts</text>
+    <text x="88" y="347" font-size="10.2" fill="#555555">package · version · SDK</text>
+    <text x="88" y="363" font-size="10.2" fill="#555555">label · launcher · permissions</text>
+
+    <rect x="312" y="310" width="224" height="72" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="328" y="330" font-size="11.5" font-weight="700">Native facts</text>
+    <text x="328" y="347" font-size="10.2" fill="#555555">ABIs · arm64 libraries</text>
+    <text x="328" y="363" font-size="10.2" fill="#555555">asset count · verdict</text>
+
+    <text x="72" y="400" font-size="10.4" fill="#555555">Text report or JSON. Exit 0 on a readable APK, 2 on error.</text>
+    <rect x="72" y="416" width="464" height="46" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="88" y="434" font-size="9.5" font-weight="700" fill="#666666" letter-spacing="0.8">VERDICT</text>
+    <text x="88" y="450" font-size="11.2" fill="#0B0B0B" font-weight="600">arm64-v8a found - Peakarium can attempt this APK</text>
+
+    <!-- Right panel: signing gate -->
+    <rect x="584" y="128" width="568" height="360" rx="12" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
+    <text x="608" y="158" font-size="11.5" font-weight="700" letter-spacing="1.1">SIGNING GATE · MILESTONE 1</text>
+    <text x="1128" y="158" font-size="10" fill="#666666" text-anchor="end">stages an unsigned IPA</text>
+    <text x="608" y="178" font-size="10.6" fill="#333333" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate</text>
+
+    <rect x="608" y="194" width="244" height="44" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="624" y="212" font-size="12" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">libprobe.so</text>
+    <text x="624" y="228" font-size="10" fill="#555555">AArch64 ELF fixture</text>
+
+    <rect x="884" y="194" width="244" height="44" rx="8" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.4" stroke-dasharray="6 5"/>
+    <text x="900" y="212" font-size="12" font-weight="700" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Peakarium.app</text>
+    <text x="900" y="228" font-size="10" fill="#666666">from xtool build</text>
+
+    <line x1="730" y1="238" x2="730" y2="248" stroke="#E8590C" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
+
+    <rect x="608" y="250" width="244" height="48" rx="8" fill="#FFFFFF" stroke="#E8590C" stroke-width="2"/>
+    <text x="624" y="271" font-size="12.5" font-weight="700">converter v0</text>
+    <text x="624" y="287" font-size="10.3" fill="#555555">rewrite · check Mach-O</text>
+
+    <line x1="730" y1="298" x2="730" y2="306" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="1006" y1="238" x2="1006" y2="306" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="608" y="310" width="520" height="48" rx="8" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.2"/>
+    <text x="624" y="329" font-size="12" font-weight="700">stage Frameworks/libprobe.dylib</text>
+    <text x="624" y="345" font-size="10.2" fill="#555555">copy app bundle · keep existing Frameworks/ · chmod 755</text>
+
+    <line x1="868" y1="358" x2="868" y2="368" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <rect x="608" y="370" width="520" height="48" rx="8" fill="#0B0B0B"/>
+    <text x="624" y="390" font-size="12.5" font-weight="700" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">Peakarium-signing-gate.ipa</text>
+    <text x="1112" y="390" font-size="9.5" font-weight="700" fill="#CFCFCF" text-anchor="end" letter-spacing="0.8">UNSIGNED IPA</text>
+    <text x="624" y="408" font-size="10.2" fill="#E6E6E6">Payload/Peakarium.app · Frameworks/libprobe.dylib</text>
+
+    <text x="608" y="442" font-size="10.8" fill="#333333">Sideloadly signs the IPA on the computer, then installs it on the iPhone 11.</text>
+    <text x="608" y="460" font-size="10.5" fill="#555555">The shell shows the dlopen result on its home screen.</text>
+
+    <!-- Bottom statement -->
+    <rect x="48" y="506" width="1104" height="42" rx="9" fill="#0B0B0B"/>
+    <text x="600" y="533" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.9">INSPECT IS READ-ONLY · SIGNING-GATE NEVER SIGNS · SIDELOADLY KEEPS THE KEY</text>
+  </g>
+</svg>
