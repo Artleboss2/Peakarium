@@ -296,6 +296,10 @@ GuestImage GuestImage::parse(const ContainerImage& container, const std::string&
     uint64_t relrsz = 0;
     bool has_relrent = false;
     uint64_t relrent = 8;
+    bool has_android_rela = false;
+    uint64_t android_rela = 0;
+    bool has_android_relasz = false;
+    uint64_t android_relasz = 0;
     uint64_t init = 0;
     bool has_init_array = false;
     uint64_t init_array = 0;
@@ -431,16 +435,26 @@ GuestImage GuestImage::parse(const ContainerImage& container, const std::string&
       case kDtRelent:
         if (value != 0) fail("DT_REL relocations are not supported (arm64 uses RELA)");
         break;
+      case kDtAndroidRela:
+        tags.has_android_rela = true;
+        tags.android_rela = value;
+        break;
+      case kDtAndroidRelasz:
+        tags.has_android_relasz = true;
+        tags.android_relasz = value;
+        break;
       case kDtAndroidRel:
       case kDtAndroidRelsz:
-      case kDtAndroidRela:
-      case kDtAndroidRelasz:
+        if (value != 0) {
+          fail("Android REL packed relocations are not supported (arm64 uses RELA)");
+        }
+        break;
       case kDtAndroidRelr:
       case kDtAndroidRelrsz:
       case kDtAndroidRelrent:
         if (value != 0) {
-          fail("Android APS2 packed relocations are not supported by loader v0 (DT_ANDROID tag " +
-               read_guest_u64_hex(static_cast<uint64_t>(tag)) + ")");
+          fail("Android RELR tags are not supported (DT_ANDROID tag " +
+               read_guest_u64_hex(static_cast<uint64_t>(tag)) + "); use standard DT_RELR");
         }
         break;
       default:
@@ -477,6 +491,16 @@ GuestImage GuestImage::parse(const ContainerImage& container, const std::string&
     if (tags.relrent != 8) fail("unexpected DT_RELRENT (expected 8)");
     if ((tags.relrsz % 8) != 0) fail("DT_RELRSZ is not a multiple of 8");
   }
+  if (tags.has_android_relasz && tags.android_relasz != 0) {
+    if (!tags.has_android_rela || tags.android_rela == 0) {
+      fail("DT_ANDROID_RELASZ is set but DT_ANDROID_RELA is missing");
+    }
+    if (tags.android_relasz < 4) fail("DT_ANDROID_RELASZ is too small for APS2");
+  }
+  if (tags.has_android_rela && tags.android_rela != 0 &&
+      (!tags.has_android_relasz || tags.android_relasz == 0)) {
+    fail("DT_ANDROID_RELA is set but DT_ANDROID_RELASZ is missing");
+  }
   if (tags.has_init_array && tags.init_array != 0 && (tags.init_array_sz % 8) != 0) {
     fail("DT_INIT_ARRAYSZ is not a multiple of 8");
   }
@@ -508,6 +532,8 @@ GuestImage GuestImage::parse(const ContainerImage& container, const std::string&
   image.tables_.relr_vaddr = tags.relr;
   image.tables_.relr_size = tags.relrsz;
   image.tables_.relr_ent = tags.relrent;
+  image.tables_.android_rela_vaddr = tags.android_rela;
+  image.tables_.android_rela_size = tags.android_relasz;
   image.tables_.init_vaddr = tags.init;
   image.tables_.init_array_vaddr = tags.init_array;
   image.tables_.init_array_size = tags.init_array_sz;
