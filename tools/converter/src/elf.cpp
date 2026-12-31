@@ -20,6 +20,7 @@ constexpr uint16_t kShtNobits = 8;
 constexpr uint16_t kShtRel = 9;
 constexpr uint16_t kShtDynsym = 11;
 constexpr uint32_t kPfX = 1;
+constexpr uint32_t kPfW = 2;
 constexpr uint16_t kElfMachineAArch64 = 183;
 constexpr uint64_t kShnXindex = 0xFFFF;
 
@@ -428,6 +429,10 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
         if (!range_fits(load.vaddr, load.memsz, UINT64_MAX)) {
             return refuse("PT_LOAD segment overflows the address space");
         }
+        if ((load.flags & kPfW) != 0 && (load.flags & kPfX) != 0) {
+            return refuse("PT_LOAD segment at " + hex(load.vaddr) +
+                          " is writable and executable; Peakarium requires W^X memory");
+        }
         elf.loads.push_back(load);
     }
     if (elf.loads.empty()) return refuse("ELF has no PT_LOAD segment");
@@ -476,13 +481,6 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
     const std::vector<Section>& sections = elf.sections;
 
     // Text relocations: no relocation may target executable memory.
-    auto in_exec_memory = [&elf](uint64_t vaddr) {
-        for (const LoadSegment& load : elf.loads) {
-            if ((load.flags & kPfX) == 0) continue;
-            if (vaddr >= load.vaddr && vaddr - load.vaddr < load.memsz) return true;
-        }
-        return false;
-    };
     uint64_t text_reloc_count = 0;
     uint64_t first_text_reloc = 0;
     for (const Section& section : sections) {
@@ -495,7 +493,7 @@ Analysis analyze_elf(std::vector<uint8_t> bytes) {
         }
         for (uint64_t offset = 0; offset < section.size; offset += entry_size) {
             const uint64_t r_offset = le64(b, section.offset + offset);
-            if (in_exec_memory(r_offset)) {
+            if (elf.in_executable(r_offset)) {
                 if (text_reloc_count == 0) first_text_reloc = r_offset;
                 ++text_reloc_count;
             }
