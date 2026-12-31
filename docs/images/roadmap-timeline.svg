@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
   <title id="title">Peakarium roadmap</title>
-  <desc id="desc">Five milestones: foundation done, Probe in progress with converter v0 done and signing gate next, Unity host, Brawl Stars, and Peak planned.</desc>
+  <desc id="desc">Five milestones: foundation done, Probe in progress with converter v0 and build CLI done, signing gate next, loader and syscall cores active, Unity host, Brawl Stars, and Peak planned.</desc>
   <rect width="1200" height="620" fill="#FFFFFF"/>
   <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
 
@@ -43,13 +43,13 @@
     <circle cx="294" cy="259" r="3.4" fill="#E8590C"/>
     <text x="306" y="263" font-size="12.2" font-weight="700">Signing gate</text>
     <text x="463" y="263" font-size="10" font-weight="700" fill="#E8590C" text-anchor="end">next</text>
-    <circle cx="294" cy="283" r="3.2" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.3"/>
-    <text x="306" y="287" font-size="12.2" fill="#555555">Loader + syscalls</text>
+    <circle cx="294" cy="283" r="3.4" fill="#E8590C"/>
+    <text x="306" y="287" font-size="12.2" font-weight="700">Loader + syscall cores</text>
     <circle cx="294" cy="307" r="3.2" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.3"/>
     <text x="306" y="311" font-size="12.2" fill="#555555">Guest system v0</text>
     <circle cx="294" cy="331" r="3.2" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.3"/>
     <text x="306" y="335" font-size="12.2" fill="#555555">Probe IPA on iPhone</text>
-    <text x="287" y="378" font-size="10.8" fill="#555555">Converter v0 is on main</text>
+    <text x="287" y="378" font-size="10.4" fill="#555555">Converter + build CLI v0 on main</text>
 
     <!-- M2 -->
     <rect x="498" y="136" width="204" height="330" rx="12" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
