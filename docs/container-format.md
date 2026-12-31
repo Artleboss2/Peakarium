@@ -37,7 +37,8 @@ Every segment has `vmaddr == fileoff`. Pages are 16 KiB (`0x4000`).
 Guest virtual address `V` maps to container address `V + 0x4000`; at run time
 the guest bias is `image_base + 0x4000`. Guest segments copy the ELF `PT_LOAD`
 file bytes at their original offsets; gaps and `.bss` stay zero. Segments that
-would share a 16 KiB page are refused.
+would share a 16 KiB page are refused, and so are ELF segments that are both
+writable and executable (W^X is a hard rule).
 
 ## Metadata in `__PEAKARIUM_DATA`
 
@@ -101,8 +102,9 @@ creation.
 
 ## Not covered yet
 
-- `x18` uses are not detected or rewritten in v0. Build the probe without x18
-  (the current NDK default).
+- `x18` uses are not detected or rewritten in v0, and are not refused either;
+  such code converts silently. Build the probe without x18 (the current NDK
+  default).
 - Guest relocations are not applied by the converter; the loader applies them
   to data pages only.
 - The container is unsigned; the milestone 1 signing gate decides how it is
