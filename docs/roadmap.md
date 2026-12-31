@@ -80,8 +80,8 @@ Work:
    open until it runs on the iPhone 11.
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
    signals enough for the probe and Bionic. Host-tested v0 cores exist in
-   `engine/loader` and `engine/syscall` (APS2 relocations, file-backed mmap,
-   sockets, real signal delivery and the iOS integration remain open).
+   `engine/loader` and `engine/syscall` (APS2 relocations, sockets, `readlinkat`,
+   real signal delivery and the iOS integration remain open).
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
