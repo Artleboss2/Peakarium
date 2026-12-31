@@ -1,7 +1,11 @@
 # Architecture
 
-Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`)
-and the signing gate harness exist; paths marked "planned" do not exist yet.
+Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`),
+the signing gate harness, `peakarium build`, the loader v0 core
+(`engine/loader`) and the syscall layer v0 core (`engine/syscall`) exist;
+paths marked "planned" do not exist yet. The engine cores are portable C++20
+with tests on the build machine, not yet wired into the xtool app or run on
+the iPhone.
 
 ## Decisions
 
@@ -27,18 +31,18 @@ and the signing gate harness exist; paths marked "planned" do not exist yet.
 
 `app.apk` → inspect → plan → convert → stage → package → `Peakarium-<package>.ipa` → Sideloadly signs it.
 
-`peakarium` is a Python 3 command-line tool (standard library only). Today it
-inspects APKs (`inspect`) and stages the milestone 1 signing-gate IPA
+`peakarium` is a Python 3 command-line tool (standard library only). It
+inspects APKs (`inspect`), stages the milestone 1 signing-gate IPA
 (`signing-gate`: convert the probe fixture, add `Frameworks/libprobe.dylib`,
-and zip the xtool-built app). Heavy conversion code is the separate native
-tool called by it. `peakarium build` is still planned.
+and zip the xtool-built app), and builds an unsigned IPA from an APK
+(`build`). Heavy conversion code is the separate native tool called by it.
 
-Stages of `peakarium build` (planned, milestone 1):
+Stages of `peakarium build` (milestone 1; v0 exists):
 
 1. **Inspect**: parse the manifest, libraries, assets, and resources.
    Refuse early with every reason at once when a library cannot be converted.
-2. **Plan**: choose the launcher activity, graphics backend, and the set of
-   native libraries to embed. Write `peakarium.json`.
+2. **Plan**: choose the graphics backend, the set of native libraries to
+   embed, and the entry library when named. Write `peakarium.json`.
 3. **Convert**: for each arm64-v8a `.so`, rewrite the instructions that cannot
    run on iOS, lay it out for 16 KiB pages, and wrap it in a Mach-O dylib
    container. Copy imported/system libraries only if the runtime does not
@@ -50,6 +54,17 @@ Stages of `peakarium build` (planned, milestone 1):
 5. **Package**: build the shell with `xtool dev build --ipa --configuration
    release` when the shell is built from source, inject the converted payload,
    and zip the `.ipa`. The user signs with Sideloadly.
+
+Build v0 takes a prebuilt xtool app bundle (`--app`) and the converter
+binary (`--converter`). It converts every arm64-v8a `.so` to
+`Frameworks/<name without .so>.dylib` (the manifest keeps the original `.so`
+names for the loader), extracts `assets/` into `Payload/`, writes
+`peakarium.json` with the requested graphics backend, and zips the unsigned
+IPA. It refuses APKs without a package or arm64 code, and APKs whose label
+is missing or a resource reference (`resources.arsc` resolution is not
+implemented yet). `entryLibrary` stays null unless `--entry-library` names
+one of the APK libraries. Building the app shell with xtool and packaging
+the probe app remain to do.
 
 ### Device side (iPhone, Darwin ABI host + Android ABI guest)
 
@@ -88,17 +103,45 @@ avoids delivering a Darwin signal inside host frameworks.
   checks. Platform-independent, tested with `swift test`.
 - The shell never holds Android logic.
 
-### Runtime engine (`engine/`, planned)
+### Runtime engine (`engine/`)
 
-| Area | Path (planned) | Owns |
+| Area | Path | Owns |
 | --- | --- | --- |
-| Loader | `engine/loader` | Android linker semantics: load groups, namespaces, symbol lookup and versions, RELA/RELR/APS2/IRELATIVE relocations, TLS, `init_array`, `dlopen`/`dlsym`/`dl_iterate_phdr`. Opens containers with `dlopen`, writes only data. |
-| Syscall layer | `engine/syscall` | Memory, files and descriptors, threads/futex, signals, time, sockets, memfd/ashmem, `/proc` minimum, Android properties. Linux numbers never reach Darwin. |
-| Guest system | `engine/guest` | Bionic (`libc`, `libm`, `libdl`), `ld-android`, NDK front libraries (`liblog`, `libandroid`, `libEGL`, `libGLESv2`, `libvulkan`, `libOpenSLES`, `libaaudio`, ...). Prebuilt, pinned, with provenance. |
-| Mini-JVM | `engine/java` | `JNIEnv`, class and method registry, field and native-method binding, thin stand-ins for the Java framework classes Unity calls. No DEX execution. |
-| Graphics | `engine/graphics` | EGL/GLES/Vulkan host bridge, `CAMetalLayer` presentation, swapchain copy, surface lifetime, GPU background gate. |
-| Audio and input | `engine/media` | AAudio/OpenSL ES on `AVAudioEngine`; touch/keys/controller on UIKit. |
+| Loader | `engine/loader` | Android linker semantics: load groups, namespaces, symbol lookup and versions, RELA/RELR/APS2/IRELATIVE relocations, TLS, `init_array`, `dlopen`/`dlsym`/`dl_iterate_phdr`. Opens containers with `dlopen`, writes only data. v0 core exists (portable, tested); see below. |
+| Syscall layer | `engine/syscall` | Memory, files and descriptors, threads/futex, signals, time, sockets, memfd/ashmem, `/proc` minimum, Android properties. Linux numbers never reach Darwin. v0 core exists (portable, tested); see below. |
+| Guest system | `engine/guest` (planned) | Bionic (`libc`, `libm`, `libdl`), `ld-android`, NDK front libraries (`liblog`, `libandroid`, `libEGL`, `libGLESv2`, `libvulkan`, `libOpenSLES`, `libaaudio`, ...). Prebuilt, pinned, with provenance. |
+| Mini-JVM | `engine/java` (planned) | `JNIEnv`, class and method registry, field and native-method binding, thin stand-ins for the Java framework classes Unity calls. No DEX execution. |
+| Graphics | `engine/graphics` (planned) | EGL/GLES/Vulkan host bridge, `CAMetalLayer` presentation, swapchain copy, surface lifetime, GPU background gate. |
+| Audio and input | `engine/media` (planned) | AAudio/OpenSL ES on `AVAudioEngine`; touch/keys/controller on UIKit. |
 | Converter | `tools/converter` (build time) | Rewrites arm64 code and writes Mach-O containers. Runs on the build machine, tested on fixtures. v0 exists (milestone 1, step 1); layout in [`container-format.md`](container-format.md). |
+
+#### Loader and syscall cores v0
+
+Both cores are portable C++20 with no external dependencies, tested on the
+build machine (`make -C engine/loader test`, `make -C engine/syscall test`).
+They do not yet map signed containers with `dyld`, install the per-thread
+block pointer in Darwin TSD slot 6, or run on the iPhone.
+
+- **Loader v0** parses the Mach-O segments and `PKRMACH1` metadata (guest
+  bias, descriptors, syscall slot), fills the syscall slot with the helper
+  address, owns the 1024-byte per-thread block layout, parses guest ELF64
+  AArch64 dynamic tables, orders `DT_NEEDED` groups, resolves symbols with
+  GNU/SysV hashes and version definitions/requirements, and applies data-only
+  relocations (`RELATIVE`, `ABS64`, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`,
+  `COPY` from guest providers, `TLS_TPREL64`, `TLS_DTPREL64`, and `DT_RELR`).
+  Writes to executable guest segments and text relocations are refused.
+  `dlsym` and image iteration are exposed; guest init functions and
+  IRELATIVE resolvers are not executed by the core. APS2 packed relocations
+  are detected and refused explicitly (planned next).
+- **Syscall layer v0** implements the Linux AArch64 syscall ABI: anonymous
+  memory (`mmap`, `munmap`, `mprotect`, `brk`) with `PROT_EXEC` always
+  refused, virtual mounts (`/data/data/<package>` writable, `/system`
+  read-only) with descriptor and file syscalls, `memfd_create`, clocks,
+  futexes, `getrandom`, process ids, `prctl` thread name, minimal signal
+  mask/action state, and diagnostics for unsupported numbers. File-backed
+  `mmap` returns `-ENOSYS` directly; sockets, `mremap`, `readlinkat`, and
+  real signal delivery return `-ENOSYS` through the unsupported dispatcher and
+  are counted; symlinks are never followed in guest mounts.
 
 ### Library conversion (build time)
 
@@ -261,5 +304,8 @@ Peakarium/
 ├── tools/peakarium/            build-time CLI and its tests
 ├── tools/converter/            native converter v0 (C++20, ELF to Mach-O)
 ├── docs/
-└── engine/                     planned runtime (milestone 1)
+└── engine/
+    ├── loader/                 loader v0 core (portable C++20, tested)
+    ├── syscall/                Linux syscall layer v0 core (portable C++20, tested)
+    └── guest/, java/, graphics/, media/   planned runtime (milestone 1+)
 ```
