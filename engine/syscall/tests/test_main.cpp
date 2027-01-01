@@ -17,6 +17,7 @@
 #include <memory>
 #include <poll.h>
 #include <string>
+#include <sys/resource.h>
 #include <thread>
 #include <time.h>
 #include <unistd.h>
@@ -2645,6 +2646,272 @@ void test_time_random_process() {
     CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetName, 0}), -abi::kEfault);
 }
 
+void test_process_identity_limits() {
+    Fixture f;
+    const std::int64_t initial_uid = static_cast<std::int64_t>(::getuid());
+    const std::int64_t initial_euid = static_cast<std::int64_t>(::geteuid());
+    const std::int64_t initial_gid = static_cast<std::int64_t>(::getgid());
+    const std::int64_t initial_egid = static_cast<std::int64_t>(::getegid());
+    const std::int64_t pid = static_cast<std::int64_t>(::getpid());
+
+    CHECK_EQ(f.invoke(abi::kSysGetuid, {}), initial_uid);
+    CHECK_EQ(f.invoke(abi::kSysGeteuid, {}), initial_euid);
+    CHECK_EQ(f.invoke(abi::kSysGetgid, {}), initial_gid);
+    CHECK_EQ(f.invoke(abi::kSysGetegid, {}), initial_egid);
+
+    std::uint32_t ruid = 0;
+    std::uint32_t euid = 0;
+    std::uint32_t suid = 0;
+    std::uint32_t rgid = 0;
+    std::uint32_t egid = 0;
+    std::uint32_t sgid = 0;
+    CHECK_EQ(f.invoke(abi::kSysGetresuid, {ptr_of(&ruid), ptr_of(&euid), ptr_of(&suid)}), 0);
+    CHECK_EQ(ruid, initial_uid);
+    CHECK_EQ(euid, initial_euid);
+    CHECK_EQ(suid, initial_euid);
+    CHECK_EQ(f.invoke(abi::kSysGetresgid, {ptr_of(&rgid), ptr_of(&egid), ptr_of(&sgid)}), 0);
+    CHECK_EQ(rgid, initial_gid);
+    CHECK_EQ(egid, initial_egid);
+    CHECK_EQ(sgid, initial_egid);
+    CHECK_EQ(f.invoke(abi::kSysGetresuid, {0, ptr_of(&euid), ptr_of(&suid)}),
+             -abi::kEfault);
+
+    const std::uint64_t other = 123456789ULL;
+    if (::geteuid() != 0) {
+        CHECK_EQ(f.invoke(abi::kSysSetuid, {other}), -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetgid, {other}), -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetreuid, {other, static_cast<std::uint64_t>(-1)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetreuid, {static_cast<std::uint64_t>(-1), other}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetresuid,
+                          {other, static_cast<std::uint64_t>(-1),
+                           static_cast<std::uint64_t>(-1)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetresuid,
+                          {static_cast<std::uint64_t>(-1), other,
+                           static_cast<std::uint64_t>(-1)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetresuid,
+                          {static_cast<std::uint64_t>(-1),
+                           static_cast<std::uint64_t>(-1), other}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetregid, {other, static_cast<std::uint64_t>(-1)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysSetresgid,
+                          {static_cast<std::uint64_t>(-1), other,
+                           static_cast<std::uint64_t>(-1)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysGetuid, {}), initial_uid);
+        CHECK_EQ(f.invoke(abi::kSysGeteuid, {}), initial_euid);
+    }
+    CHECK_EQ(f.invoke(abi::kSysSetuid, {static_cast<std::uint64_t>(initial_euid)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSetgid, {static_cast<std::uint64_t>(initial_egid)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSetreuid,
+                      {static_cast<std::uint64_t>(-1), static_cast<std::uint64_t>(-1)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysSetresuid,
+                      {static_cast<std::uint64_t>(-1), static_cast<std::uint64_t>(-1),
+                       static_cast<std::uint64_t>(-1)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysSetresgid,
+                      {static_cast<std::uint64_t>(-1), static_cast<std::uint64_t>(-1),
+                       static_cast<std::uint64_t>(-1)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysGeteuid, {}), initial_euid);
+
+    const std::int64_t previous_fsuid =
+        f.invoke(abi::kSysSetfsuid, {static_cast<std::uint64_t>(initial_euid)});
+    CHECK_EQ(previous_fsuid, initial_euid);
+    if (::geteuid() != 0) {
+        CHECK_EQ(f.invoke(abi::kSysSetfsuid, {other}), initial_euid);
+        CHECK_EQ(f.invoke(abi::kSysSetfsgid, {other}), initial_egid);
+        CHECK_EQ(f.invoke(abi::kSysGeteuid, {}), initial_euid);
+    } else {
+        CHECK_EQ(f.invoke(abi::kSysSetfsuid, {other}), initial_euid);
+        CHECK_EQ(f.invoke(abi::kSysSetresuid,
+                          {static_cast<std::uint64_t>(-1),
+                           static_cast<std::uint64_t>(-1),
+                           static_cast<std::uint64_t>(-1)}),
+                 0);
+        CHECK_EQ(f.invoke(abi::kSysSetfsuid,
+                          {static_cast<std::uint64_t>(initial_euid)}),
+                 initial_euid);
+        CHECK_EQ(f.invoke(abi::kSysSetfsuid, {other}), initial_euid);
+        CHECK_EQ(f.invoke(abi::kSysSetreuid,
+                          {static_cast<std::uint64_t>(-1),
+                           static_cast<std::uint64_t>(-1)}),
+                 0);
+        CHECK_EQ(f.invoke(abi::kSysSetfsuid,
+                          {static_cast<std::uint64_t>(initial_euid)}),
+                 initial_euid);
+    }
+
+    CHECK_EQ(f.invoke(abi::kSysGetgroups, {0, 0}), 0);
+    std::uint32_t group_buffer = 0;
+    CHECK_EQ(f.invoke(abi::kSysGetgroups, {1, ptr_of(&group_buffer)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysGetgroups, {static_cast<std::uint64_t>(-1), 0}),
+             -abi::kEinval);
+    if (::geteuid() == 0) {
+        const std::uint32_t only_group = static_cast<std::uint32_t>(initial_gid);
+        CHECK_EQ(f.invoke(abi::kSysSetgroups, {1, ptr_of(&only_group)}), 0);
+        CHECK_EQ(f.invoke(abi::kSysGetgroups, {0, 0}), 1);
+        CHECK_EQ(f.invoke(abi::kSysGetgroups, {1, ptr_of(&group_buffer)}), 1);
+        CHECK_EQ(group_buffer, only_group);
+        CHECK_EQ(f.invoke(abi::kSysSetgroups, {0, 0}), 0);
+    } else {
+        CHECK_EQ(f.invoke(abi::kSysSetgroups, {1, ptr_of(&group_buffer)}), -abi::kEperm);
+    }
+
+    CHECK_EQ(f.invoke(abi::kSysGetpgid, {0}), pid);
+    CHECK_EQ(f.invoke(abi::kSysGetpgid, {static_cast<std::uint64_t>(pid)}), pid);
+    CHECK_EQ(f.invoke(abi::kSysGetpgid, {999999}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysSetpgid, {0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSetpgid, {static_cast<std::uint64_t>(pid),
+                                         static_cast<std::uint64_t>(pid)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysSetpgid, {0, 999999}), -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysSetpgid, {999999, 0}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysGetsid, {0}), pid);
+    CHECK_EQ(f.invoke(abi::kSysGetsid, {static_cast<std::uint64_t>(pid)}), pid);
+    CHECK_EQ(f.invoke(abi::kSysGetsid, {999999}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysSetsid, {}), -abi::kEperm);
+
+    abi::LinuxRlimit old_nofile{};
+    CHECK_EQ(f.invoke(abi::kSysGetrlimit,
+                      {abi::kRlimitNofile, ptr_of(&old_nofile)}),
+             0);
+    CHECK(old_nofile.rlim_cur <= old_nofile.rlim_max);
+    CHECK_EQ(f.invoke(abi::kSysGetrlimit, {99, ptr_of(&old_nofile)}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysGetrlimit, {abi::kRlimitNofile, 0}), -abi::kEfault);
+    abi::LinuxRlimit invalid_limit{5, 4};
+    CHECK_EQ(f.invoke(abi::kSysSetrlimit,
+                      {abi::kRlimitCpu, ptr_of(&invalid_limit)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSetrlimit, {99, ptr_of(&invalid_limit)}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysSetrlimit, {abi::kRlimitCpu, 0}), -abi::kEfault);
+    abi::LinuxRlimit limit_query{};
+    CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                      {999999, abi::kRlimitCpu, 0, ptr_of(&limit_query)}),
+             -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                      {0, 99, 0, ptr_of(&limit_query)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                      {0, abi::kRlimitCpu, ptr_of(&invalid_limit), 0}),
+             -abi::kEinval);
+
+    if (old_nofile.rlim_max >= 6) {
+        abi::LinuxRlimit limited{6, old_nofile.rlim_max};
+        abi::LinuxRlimit previous{};
+        CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                          {0, abi::kRlimitNofile, ptr_of(&limited), ptr_of(&previous)}),
+                 0);
+        CHECK_EQ(previous.rlim_cur, old_nofile.rlim_cur);
+        CHECK_EQ(previous.rlim_max, old_nofile.rlim_max);
+        int opened[3] = {-1, -1, -1};
+        for (int i = 0; i < 3; ++i) {
+            opened[i] =
+                static_cast<int>(open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly));
+            CHECK(opened[i] >= 0);
+        }
+        CHECK_EQ(open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly), -abi::kEmfile);
+        CHECK_EQ(f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(opened[0])}),
+                 -abi::kEmfile);
+        for (int i = 0; i < 3; ++i) {
+            if (opened[i] >= 0) {
+                f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(opened[i])});
+            }
+        }
+        abi::LinuxRlimit restore{old_nofile.rlim_cur, old_nofile.rlim_max};
+        CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                          {0, abi::kRlimitNofile, ptr_of(&restore), 0}),
+                 0);
+        abi::LinuxRlimit after{};
+        CHECK_EQ(f.invoke(abi::kSysGetrlimit,
+                          {abi::kRlimitNofile, ptr_of(&after)}),
+                 0);
+        CHECK_EQ(after.rlim_cur, old_nofile.rlim_cur);
+        CHECK_EQ(after.rlim_max, old_nofile.rlim_max);
+    }
+
+    abi::LinuxRlimit cpu_limit{};
+    CHECK_EQ(f.invoke(abi::kSysGetrlimit, {abi::kRlimitCpu, ptr_of(&cpu_limit)}), 0);
+    if (::geteuid() != 0 && cpu_limit.rlim_max != abi::kRlimInfinity) {
+        abi::LinuxRlimit raised{cpu_limit.rlim_cur, cpu_limit.rlim_max + 1};
+        CHECK_EQ(f.invoke(abi::kSysSetrlimit,
+                          {abi::kRlimitCpu, ptr_of(&raised)}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysPrlimit64,
+                          {0, abi::kRlimitCpu, ptr_of(&raised), 0}),
+                 -abi::kEperm);
+    }
+
+    abi::LinuxRusage usage{};
+    CHECK_EQ(f.invoke(abi::kSysGetrusage,
+                      {static_cast<std::uint64_t>(abi::kRusageSelf), ptr_of(&usage)}),
+             0);
+    CHECK(usage.ru_utime.tv_sec >= 0);
+    CHECK(usage.ru_utime.tv_usec >= 0 && usage.ru_utime.tv_usec < 1000000);
+    CHECK(usage.ru_stime.tv_sec >= 0);
+    CHECK_EQ(f.invoke(abi::kSysGetrusage,
+                      {static_cast<std::uint64_t>(abi::kRusageChildren),
+                       ptr_of(&usage)}),
+             0);
+#if defined(RUSAGE_THREAD)
+    CHECK_EQ(f.invoke(abi::kSysGetrusage,
+                      {static_cast<std::uint64_t>(abi::kRusageThread), ptr_of(&usage)}),
+             0);
+#endif
+    CHECK_EQ(f.invoke(abi::kSysGetrusage, {123, ptr_of(&usage)}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysGetrusage,
+                      {static_cast<std::uint64_t>(abi::kRusageSelf), 0}),
+             -abi::kEfault);
+
+    abi::LinuxTms tms{};
+    const std::int64_t ticks = f.invoke(abi::kSysTimes, {ptr_of(&tms)});
+    CHECK(ticks >= 0);
+    CHECK(tms.tms_utime >= 0 && tms.tms_stime >= 0);
+    CHECK(tms.tms_cutime >= 0 && tms.tms_cstime >= 0);
+    CHECK(f.invoke(abi::kSysTimes, {0}) >= 0);
+
+    std::uint32_t cpu = 99;
+    std::uint32_t node = 99;
+    CHECK_EQ(f.invoke(abi::kSysGetcpu, {ptr_of(&cpu), ptr_of(&node), 0}), 0);
+    CHECK_EQ(cpu, 0);
+    CHECK_EQ(node, 0);
+    CHECK_EQ(f.invoke(abi::kSysGetcpu, {0, 0, 0}), 0);
+
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetDumpable, 0, 0, 0, 0}), 1);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetDumpable, 0, 0, 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetDumpable, 0, 0, 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetDumpable, 2, 0, 0, 0}), -abi::kEinval);
+    std::int32_t death_signal = -1;
+    CHECK_EQ(f.invoke(abi::kSysPrctl,
+                      {abi::kPrGetPdeathsig, ptr_of(&death_signal), 0, 0, 0}),
+             0);
+    CHECK_EQ(death_signal, 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl,
+                      {abi::kPrSetPdeathsig, abi::kSigterm, 0, 0, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl,
+                      {abi::kPrGetPdeathsig, ptr_of(&death_signal), 0, 0, 0}),
+             0);
+    CHECK_EQ(death_signal, abi::kSigterm);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetPdeathsig, 65, 0, 0, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetPdeathsig, 0, 0, 0, 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetNoNewPrivs, 0, 0, 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetNoNewPrivs, 1, 0, 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrGetNoNewPrivs, 0, 0, 0, 0}), 1);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetNoNewPrivs, 0, 0, 0, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetNoNewPrivs, 1, 1, 0, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysPrctl, {abi::kPrSetNoNewPrivs, 1, 0, 0, 0}), 0);
+}
+
 void test_futex() {
     Fixture f;
     std::uint32_t word = 0;
@@ -2727,6 +2994,66 @@ void test_futex() {
     CHECK_EQ(f.layer->futex_waiter_count(), 0);
 }
 
+struct SignalCapture {
+    int simple_hits = 0;
+    int siginfo_hits = 0;
+    int last_signal = 0;
+    int last_code = 0;
+    int last_errno = 0;
+    int last_pid = 0;
+    std::uint32_t last_uid = 0;
+    std::uint64_t last_value = 0;
+    std::uint64_t mask_during = 0;
+    std::uint64_t uc_sigmask = 0;
+    std::uint64_t uc_stack_size = 0;
+    std::int32_t uc_stack_flags = -1;
+    std::int64_t mask_query_result = -999;
+    SyscallLayer* layer = nullptr;
+};
+
+SignalCapture* g_capture = nullptr;
+
+void capture_simple_handler(int signal) {
+    if (g_capture == nullptr) return;
+    ++g_capture->simple_hits;
+    g_capture->last_signal = signal;
+}
+
+void capture_siginfo_handler(int signal, abi::LinuxSiginfo* info,
+                             abi::LinuxUcontext* ucontext) {
+    if (g_capture == nullptr) return;
+    ++g_capture->siginfo_hits;
+    g_capture->last_signal = signal;
+    if (info != nullptr) {
+        g_capture->last_code = info->si_code;
+        g_capture->last_errno = info->si_errno;
+        g_capture->last_pid = info->payload.queue.si_pid;
+        g_capture->last_uid = info->payload.queue.si_uid;
+        g_capture->last_value = info->payload.queue.si_value;
+    }
+    if (ucontext != nullptr) {
+        g_capture->uc_sigmask = ucontext->uc_sigmask;
+        g_capture->uc_stack_size = ucontext->uc_stack.ss_size;
+        g_capture->uc_stack_flags = ucontext->uc_stack.ss_flags;
+    }
+    if (g_capture->layer != nullptr) {
+        std::uint64_t mask = 0;
+        const std::uint64_t args[6] = {
+            static_cast<std::uint64_t>(abi::kSigBlock), 0, ptr_of(&mask), 8, 0, 0};
+        g_capture->mask_query_result = g_capture->layer->handle(abi::kSysRtSigprocmask, args);
+        g_capture->mask_during = mask;
+    }
+}
+
+std::uint64_t handler_address(void (*handler)(int)) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(handler));
+}
+
+std::uint64_t siginfo_handler_address(void (*handler)(int, abi::LinuxSiginfo*,
+                                                      abi::LinuxUcontext*)) {
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(handler));
+}
+
 void test_signals() {
     Fixture f;
     abi::LinuxSigaction action{};
@@ -2794,6 +3121,468 @@ void test_signals() {
     CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {99, ptr_of(&incoming), 0, 8}), -abi::kEinval);
     CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, 0, 4}), -abi::kEinval);
     CHECK_EQ(f.invoke(abi::kSysRtSigprocmask, {abi::kSigBlock, 0, 0, 8}), 0);
+}
+
+void test_signal_delivery() {
+    Fixture f;
+    SignalCapture capture{};
+    capture.layer = f.layer.get();
+    g_capture = &capture;
+    const std::uint64_t upid = static_cast<std::uint64_t>(::getpid());
+    const std::int64_t initial_uid = static_cast<std::int64_t>(::getuid());
+    const std::uint64_t no_id = static_cast<std::uint64_t>(-1);
+
+    auto set_action = [&](int signal, std::uint64_t handler, std::uint64_t flags,
+                          std::uint64_t mask) {
+        abi::LinuxSigaction action{};
+        action.sa_handler = handler;
+        action.sa_flags = flags;
+        action.sa_mask = mask;
+        return f.invoke(abi::kSysRtSigaction, {static_cast<std::uint64_t>(signal),
+                                                ptr_of(&action), 0, 8});
+    };
+    auto query_mask = [&]() {
+        std::uint64_t mask = 0;
+        f.invoke(abi::kSysRtSigprocmask,
+                 {static_cast<std::uint64_t>(abi::kSigBlock), 0, ptr_of(&mask), 8});
+        return mask;
+    };
+
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr1),
+                        handler_address(&capture_simple_handler), 0, 0),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, 1);
+    CHECK_EQ(capture.last_signal, abi::kSigusr1);
+    CHECK_EQ(query_mask(), 0);
+    CHECK_EQ(f.invoke(abi::kSysTkill, {upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, 2);
+    CHECK_EQ(f.invoke(abi::kSysTgkill, {upid, upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, 3);
+    CHECK_EQ(f.invoke(abi::kSysTgkill, {upid, upid, 0}), 0);
+    CHECK_EQ(capture.simple_hits, 3);
+    CHECK_EQ(f.invoke(abi::kSysTgkill, {upid, 999999, abi::kSigusr1}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysTkill, {999999, abi::kSigusr1}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysTkill, {0, abi::kSigusr1}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysTgkill, {0, upid, abi::kSigusr1}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysKill, {999999, abi::kSigusr1}), -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, 999}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, no_id}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysKill, {0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysKill, {no_id, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysKill, {(0ULL - upid), abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, 4);
+    CHECK_EQ(f.invoke(abi::kSysKill, {static_cast<std::uint64_t>(-999999LL), 0}),
+             -abi::kEsrch);
+
+    const std::uint64_t usr1_bit = 1ULL << (abi::kSigusr1 - 1);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, ptr_of(&usr1_bit), 0, 8}),
+             0);
+    const int before_blocked = capture.simple_hits;
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, before_blocked);
+    std::uint64_t pending_set = 0;
+    CHECK_EQ(f.invoke(abi::kSysRtSigpending, {ptr_of(&pending_set), 8}), 0);
+    CHECK((pending_set & usr1_bit) != 0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigpending, {0, 8}), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRtSigpending, {ptr_of(&pending_set), 4}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigUnblock, ptr_of(&usr1_bit), 0, 8}),
+             0);
+    CHECK_EQ(capture.simple_hits, before_blocked + 1);
+    CHECK_EQ(f.invoke(abi::kSysRtSigpending, {ptr_of(&pending_set), 8}), 0);
+    CHECK_EQ(pending_set & usr1_bit, 0);
+
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr1), abi::kSigIgn, 0, 0), 0);
+    const int before_ignored = capture.simple_hits;
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, before_ignored);
+    CHECK_EQ(f.invoke(abi::kSysRtSigpending, {ptr_of(&pending_set), 8}), 0);
+    CHECK_EQ(pending_set & usr1_bit, 0);
+
+    alignas(16) unsigned char alt_memory[16384] = {};
+    abi::LinuxStack stack{};
+    stack.ss_sp = ptr_of(alt_memory);
+    stack.ss_flags = 0;
+    stack.ss_size = sizeof(alt_memory);
+    abi::LinuxStack previous_stack{};
+    previous_stack.ss_flags = 123;
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack,
+                      {ptr_of(&stack), ptr_of(&previous_stack)}),
+             0);
+    CHECK_EQ(previous_stack.ss_flags, abi::kSsDisable);
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack, {0, ptr_of(&previous_stack)}), 0);
+    CHECK_EQ(previous_stack.ss_sp, ptr_of(alt_memory));
+    CHECK_EQ(previous_stack.ss_size, sizeof(alt_memory));
+    CHECK_EQ(previous_stack.ss_flags, 0);
+
+    capture.siginfo_hits = 0;
+    capture.mask_during = 0;
+    capture.mask_query_result = -999;
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr2),
+                        siginfo_handler_address(&capture_siginfo_handler),
+                        abi::kSaSiginfo | abi::kSaOnstack | abi::kSaRestart, usr1_bit),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysTgkill, {upid, upid, abi::kSigusr2}), 0);
+    CHECK_EQ(capture.siginfo_hits, 1);
+    CHECK_EQ(capture.last_signal, abi::kSigusr2);
+    CHECK_EQ(capture.last_code, abi::kSiTkill);
+    CHECK_EQ(capture.last_pid, upid);
+    CHECK_EQ(capture.last_uid, initial_uid);
+    CHECK_EQ(capture.uc_sigmask, 0);
+    CHECK_EQ(capture.uc_stack_size, sizeof(alt_memory));
+    CHECK_EQ(capture.uc_stack_flags, 0);
+    CHECK_EQ(capture.mask_query_result, 0);
+    CHECK((capture.mask_during & usr1_bit) != 0);
+    CHECK((capture.mask_during & (1ULL << (abi::kSigusr2 - 1))) != 0);
+    CHECK_EQ(query_mask(), 0);
+
+    capture.siginfo_hits = 0;
+    capture.mask_during = 0;
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr2),
+                        siginfo_handler_address(&capture_siginfo_handler),
+                        abi::kSaSiginfo | abi::kSaNodefer, 0),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, abi::kSigusr2}), 0);
+    CHECK_EQ(capture.siginfo_hits, 1);
+    CHECK_EQ(capture.mask_during, 0);
+    CHECK_EQ(query_mask(), 0);
+
+    capture.simple_hits = 0;
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr1),
+                        handler_address(&capture_simple_handler), abi::kSaResethand, 0),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, abi::kSigusr1}), 0);
+    CHECK_EQ(capture.simple_hits, 1);
+    abi::LinuxSigaction queried_action{};
+    CHECK_EQ(f.invoke(abi::kSysRtSigaction,
+                      {abi::kSigusr1, 0, ptr_of(&queried_action), 8}),
+             0);
+    CHECK_EQ(queried_action.sa_handler, abi::kSigDfl);
+
+    const int rt1 = 34;
+    const int rt2 = 35;
+    CHECK_EQ(set_action(rt1, siginfo_handler_address(&capture_siginfo_handler),
+                        abi::kSaSiginfo, 0),
+             0);
+    CHECK_EQ(set_action(rt2, siginfo_handler_address(&capture_siginfo_handler),
+                        abi::kSaSiginfo, 0),
+             0);
+    capture.siginfo_hits = 0;
+    capture.last_code = 99;
+    capture.last_pid = 0;
+    capture.last_uid = 0;
+    capture.last_value = 0;
+    abi::LinuxSiginfo sent{};
+    sent = abi::LinuxSiginfo{};
+    sent.si_code = abi::kSiQueue;
+    sent.si_errno = 77;
+    sent.payload.queue.si_pid = 1234;
+    sent.payload.queue.si_uid = 5678;
+    sent.payload.queue.si_value = 0x123456789abcdef0ULL;
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo, {upid, static_cast<std::uint64_t>(rt1),
+                                                 ptr_of(&sent)}),
+             0);
+    CHECK_EQ(capture.siginfo_hits, 1);
+    CHECK_EQ(capture.last_signal, rt1);
+    CHECK_EQ(capture.last_code, abi::kSiQueue);
+    CHECK_EQ(capture.last_errno, 77);
+    CHECK_EQ(capture.last_pid, 1234);
+    CHECK_EQ(capture.last_uid, 5678);
+    CHECK_EQ(capture.last_value, sent.payload.queue.si_value);
+    sent.si_code = 0;
+    sent.si_errno = 88;
+    sent.payload.queue.si_pid = 4321;
+    sent.payload.queue.si_uid = 8765;
+    sent.payload.queue.si_value = 0x55aa55aaULL;
+    capture.siginfo_hits = 0;
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo, {upid, static_cast<std::uint64_t>(rt1),
+                                                 ptr_of(&sent)}),
+             0);
+    CHECK_EQ(capture.siginfo_hits, 1);
+    CHECK_EQ(capture.last_code, 0);
+    CHECK_EQ(capture.last_errno, 88);
+    CHECK_EQ(capture.last_pid, 4321);
+    CHECK_EQ(capture.last_uid, 8765);
+    CHECK_EQ(capture.last_value, sent.payload.queue.si_value);
+    sent.si_code = abi::kSiQueue;
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo,
+                      {999999, static_cast<std::uint64_t>(rt1), ptr_of(&sent)}),
+             -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo,
+                      {0, static_cast<std::uint64_t>(rt1), ptr_of(&sent)}),
+             -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo,
+                      {upid, static_cast<std::uint64_t>(rt1), 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo, {upid, 999, ptr_of(&sent)}), -abi::kEinval);
+    sent = abi::LinuxSiginfo{};
+    sent.si_code = abi::kSiQueue;
+    sent.payload.queue.si_pid = 111;
+    sent.payload.queue.si_uid = 222;
+    sent.payload.queue.si_value = 0xabcdefULL;
+    capture.siginfo_hits = 0;
+    capture.last_pid = 0;
+    capture.last_uid = 0;
+    capture.last_value = 0;
+    CHECK_EQ(f.invoke(abi::kSysRtTgsigqueueinfo,
+                      {upid, upid, static_cast<std::uint64_t>(rt2), ptr_of(&sent)}),
+             0);
+    CHECK_EQ(capture.siginfo_hits, 1);
+    CHECK_EQ(capture.last_signal, rt2);
+    CHECK_EQ(capture.last_code, abi::kSiQueue);
+    CHECK_EQ(capture.last_pid, 111);
+    CHECK_EQ(capture.last_uid, 222);
+    CHECK_EQ(capture.last_value, sent.payload.queue.si_value);
+    CHECK_EQ(f.invoke(abi::kSysRtTgsigqueueinfo,
+                      {upid, 999999, static_cast<std::uint64_t>(rt2), ptr_of(&sent)}),
+             -abi::kEsrch);
+    CHECK_EQ(f.invoke(abi::kSysRtTgsigqueueinfo,
+                      {0, upid, static_cast<std::uint64_t>(rt2), ptr_of(&sent)}),
+             -abi::kEinval);
+
+    const int rt3 = 37;
+    const std::uint64_t rt3_bit = 1ULL << (rt3 - 1);
+    CHECK_EQ(set_action(rt3, siginfo_handler_address(&capture_siginfo_handler),
+                        abi::kSaSiginfo, 0),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, ptr_of(&rt3_bit), 0, 8}),
+             0);
+    capture.siginfo_hits = 0;
+    abi::LinuxSiginfo first_payload{};
+    first_payload.si_code = abi::kSiQueue;
+    first_payload.si_errno = 11;
+    first_payload.payload.queue.si_pid = 21;
+    first_payload.payload.queue.si_uid = 31;
+    first_payload.payload.queue.si_value = 0x11111111ULL;
+    abi::LinuxSiginfo second_payload{};
+    second_payload.si_code = abi::kSiQueue;
+    second_payload.si_errno = 12;
+    second_payload.payload.queue.si_pid = 22;
+    second_payload.payload.queue.si_uid = 32;
+    second_payload.payload.queue.si_value = 0x22222222ULL;
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo,
+                      {upid, static_cast<std::uint64_t>(rt3), ptr_of(&first_payload)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigqueueinfo,
+                      {upid, static_cast<std::uint64_t>(rt3), ptr_of(&second_payload)}),
+             0);
+    abi::LinuxSiginfo popped_info{};
+    abi::LinuxTimespec immediate_timeout{0, 0};
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt3_bit), ptr_of(&popped_info),
+                       ptr_of(&immediate_timeout), 8}),
+             rt3);
+    CHECK_EQ(popped_info.payload.queue.si_value, 0x11111111ULL);
+    CHECK_EQ(popped_info.si_errno, 11);
+    CHECK_EQ(popped_info.payload.queue.si_pid, 21);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt3_bit), ptr_of(&popped_info),
+                       ptr_of(&immediate_timeout), 8}),
+             rt3);
+    CHECK_EQ(popped_info.payload.queue.si_value, 0x22222222ULL);
+    CHECK_EQ(popped_info.si_errno, 12);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt3_bit), ptr_of(&popped_info),
+                       ptr_of(&immediate_timeout), 8}),
+             -abi::kEagain);
+    CHECK_EQ(capture.siginfo_hits, 0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigUnblock, ptr_of(&rt3_bit), 0, 8}),
+             0);
+
+    const std::uint64_t rt1_bit = 1ULL << (rt1 - 1);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, ptr_of(&rt1_bit), 0, 8}),
+             0);
+    capture.siginfo_hits = 0;
+    CHECK_EQ(f.invoke(abi::kSysKill, {upid, static_cast<std::uint64_t>(rt1)}), 0);
+    CHECK_EQ(capture.siginfo_hits, 0);
+    abi::LinuxSiginfo wait_info{};
+    abi::LinuxTimespec zero_timeout{0, 0};
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt1_bit), ptr_of(&wait_info), ptr_of(&zero_timeout), 8}),
+             rt1);
+    CHECK_EQ(wait_info.si_signo, rt1);
+    CHECK_EQ(wait_info.si_code, abi::kSiUser);
+    CHECK_EQ(wait_info.payload.queue.si_pid, upid);
+    CHECK_EQ(wait_info.payload.queue.si_uid, initial_uid);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt1_bit), ptr_of(&wait_info), ptr_of(&zero_timeout), 8}),
+             -abi::kEagain);
+    const std::uint64_t kill_bit = 1ULL << (abi::kSigkill - 1);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&kill_bit), 0, ptr_of(&zero_timeout), 8}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait, {0, 0, ptr_of(&zero_timeout), 8}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt1_bit), 0, ptr_of(&zero_timeout), 4}),
+             -abi::kEinval);
+    abi::LinuxTimespec negative_timeout{-1, 0};
+    CHECK_EQ(f.invoke(abi::kSysRtSigtimedwait,
+                      {ptr_of(&rt1_bit), 0, ptr_of(&negative_timeout), 8}),
+             -abi::kEinval);
+
+    const int timed_signal = 36;
+    const std::uint64_t timed_bit = 1ULL << (timed_signal - 1);
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigBlock, ptr_of(&timed_bit), 0, 8}),
+             0);
+    std::atomic<bool> timed_sender_started{false};
+    std::thread timed_sender([&] {
+        timed_sender_started.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        std::uint64_t kill_args[6] = {static_cast<std::uint64_t>(upid),
+                                      static_cast<std::uint64_t>(timed_signal), 0, 0,
+                                      0, 0};
+        f.layer->handle(abi::kSysKill, kill_args);
+    });
+    while (!timed_sender_started.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    abi::LinuxTimespec wait_timeout{2, 0};
+    const auto timed_start = std::chrono::steady_clock::now();
+    const std::int64_t timed_result = f.invoke(
+        abi::kSysRtSigtimedwait,
+        {ptr_of(&timed_bit), 0, ptr_of(&wait_timeout), 8});
+    const auto timed_elapsed = std::chrono::steady_clock::now() - timed_start;
+    timed_sender.join();
+    CHECK_EQ(timed_result, timed_signal);
+    CHECK(timed_elapsed >= std::chrono::milliseconds(5));
+    const std::uint64_t unblock_bits = rt1_bit | timed_bit;
+    CHECK_EQ(f.invoke(abi::kSysRtSigprocmask,
+                      {abi::kSigUnblock, ptr_of(&unblock_bits), 0, 8}),
+             0);
+
+    capture.simple_hits = 0;
+    CHECK_EQ(set_action(static_cast<int>(abi::kSigusr1),
+                        handler_address(&capture_simple_handler), 0, 0),
+             0);
+    std::atomic<bool> suspend_sender_started{false};
+    std::thread suspend_sender([&] {
+        suspend_sender_started.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        std::uint64_t kill_args[6] = {static_cast<std::uint64_t>(upid), abi::kSigusr1, 0,
+                                      0, 0, 0};
+        f.layer->handle(abi::kSysKill, kill_args);
+    });
+    while (!suspend_sender_started.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const std::uint64_t empty_set = 0;
+    const auto suspend_start = std::chrono::steady_clock::now();
+    const std::int64_t suspend_result =
+        f.invoke(abi::kSysRtSigsuspend, {ptr_of(&empty_set), 8});
+    const auto suspend_elapsed = std::chrono::steady_clock::now() - suspend_start;
+    suspend_sender.join();
+    CHECK_EQ(suspend_result, -abi::kEintr);
+    CHECK(suspend_elapsed >= std::chrono::milliseconds(5));
+    CHECK_EQ(capture.simple_hits, 1);
+    CHECK_EQ(query_mask(), 0);
+    CHECK_EQ(f.invoke(abi::kSysRtSigsuspend, {0, 8}), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRtSigsuspend, {ptr_of(&empty_set), 4}), -abi::kEinval);
+
+    abi::LinuxStack small_stack{};
+    small_stack.ss_sp = ptr_of(alt_memory);
+    small_stack.ss_size = 100;
+    small_stack.ss_flags = 0;
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack, {ptr_of(&small_stack), 0}), -abi::kEnomem);
+    abi::LinuxStack bad_stack = stack;
+    bad_stack.ss_flags = abi::kSsOnstack;
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack, {ptr_of(&bad_stack), 0}), -abi::kEinval);
+    abi::LinuxStack disable_stack{};
+    disable_stack.ss_flags = abi::kSsDisable;
+    abi::LinuxStack old_disable{};
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack,
+                      {ptr_of(&disable_stack), ptr_of(&old_disable)}),
+             0);
+    CHECK_EQ(old_disable.ss_size, sizeof(alt_memory));
+    CHECK_EQ(f.invoke(abi::kSysSigaltstack, {0, ptr_of(&old_disable)}), 0);
+    CHECK_EQ(old_disable.ss_flags, abi::kSsDisable);
+    CHECK_EQ(old_disable.ss_sp, 0);
+    CHECK_EQ(old_disable.ss_size, 0);
+
+    {
+        Fixture ignored_f;
+        const std::uint64_t ignored_pid =
+            static_cast<std::uint64_t>(::getpid());
+        CHECK_EQ(ignored_f.invoke(abi::kSysKill, {ignored_pid, abi::kSigchld}), 0);
+        CHECK(!ignored_f.layer->terminated());
+        CHECK(!ignored_f.layer->stopped());
+        std::uint64_t ignored_pending = 1;
+        CHECK_EQ(ignored_f.invoke(abi::kSysRtSigpending,
+                                  {ptr_of(&ignored_pending), 8}),
+                 0);
+        CHECK_EQ(ignored_pending, 0);
+    }
+    {
+        Fixture stop_f;
+        const std::uint64_t stop_pid = static_cast<std::uint64_t>(::getpid());
+        CHECK_EQ(stop_f.invoke(abi::kSysKill, {stop_pid, abi::kSigstop}), 0);
+        CHECK(stop_f.layer->stopped());
+        CHECK_EQ(stop_f.layer->stop_signal(), abi::kSigstop);
+        CHECK(!stop_f.layer->terminated());
+        CHECK_EQ(stop_f.invoke(abi::kSysKill, {stop_pid, abi::kSigcont}), 0);
+        CHECK(!stop_f.layer->stopped());
+        CHECK_EQ(stop_f.layer->stop_signal(), 0);
+        CHECK(!stop_f.layer->terminated());
+        abi::LinuxSigaction ignore_cont{};
+        ignore_cont.sa_handler = abi::kSigIgn;
+        CHECK_EQ(stop_f.invoke(abi::kSysRtSigaction,
+                               {abi::kSigcont, ptr_of(&ignore_cont), 0, 8}),
+                 0);
+        CHECK_EQ(stop_f.invoke(abi::kSysKill, {stop_pid, abi::kSigstop}), 0);
+        CHECK(stop_f.layer->stopped());
+        CHECK_EQ(stop_f.invoke(abi::kSysKill, {stop_pid, abi::kSigcont}), 0);
+        CHECK(!stop_f.layer->stopped());
+        CHECK_EQ(stop_f.layer->stop_signal(), 0);
+        CHECK(!stop_f.layer->terminated());
+    }
+    {
+        Fixture term_f;
+        const std::uint64_t term_pid = static_cast<std::uint64_t>(::getpid());
+        CHECK_EQ(term_f.invoke(abi::kSysKill, {term_pid, abi::kSigterm}), 0);
+        CHECK(term_f.layer->terminated());
+        CHECK_EQ(term_f.layer->termination_signal(), abi::kSigterm);
+        CHECK_EQ(term_f.invoke(abi::kSysKill, {term_pid, abi::kSigusr1}), -abi::kEsrch);
+    }
+    {
+        Fixture kill_f;
+        const std::uint64_t kill_pid = static_cast<std::uint64_t>(::getpid());
+        CHECK_EQ(kill_f.invoke(abi::kSysKill, {kill_pid, abi::kSigkill}), 0);
+        CHECK(kill_f.layer->terminated());
+        CHECK_EQ(kill_f.layer->termination_signal(), abi::kSigkill);
+    }
+    {
+        Fixture wait_f;
+        const std::uint64_t wait_pid = static_cast<std::uint64_t>(::getpid());
+        const std::uint64_t wait_bit = 1ULL << (abi::kSigrtmin + 2 - 1);
+        std::atomic<bool> sender_started{false};
+        std::thread sender([&] {
+            sender_started.store(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            std::uint64_t kill_args[6] = {wait_pid, abi::kSigterm, 0, 0, 0, 0};
+            wait_f.layer->handle(abi::kSysKill, kill_args);
+        });
+        while (!sender_started.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        abi::LinuxTimespec wait_timeout{2, 0};
+        const auto wait_start = std::chrono::steady_clock::now();
+        const std::int64_t wait_result = wait_f.invoke(
+            abi::kSysRtSigtimedwait, {ptr_of(&wait_bit), 0, ptr_of(&wait_timeout), 8});
+        const auto wait_elapsed = std::chrono::steady_clock::now() - wait_start;
+        sender.join();
+        CHECK_EQ(wait_result, -abi::kEintr);
+        CHECK(wait_elapsed >= std::chrono::milliseconds(5));
+        CHECK(wait_elapsed < std::chrono::seconds(1));
+        CHECK(wait_f.layer->terminated());
+        CHECK_EQ(wait_f.layer->termination_signal(), abi::kSigterm);
+    }
+    g_capture = nullptr;
 }
 
 void test_poll_select() {
@@ -3782,15 +4571,15 @@ void test_epoll() {
 
 void test_unsupported() {
     Fixture f;
-    CHECK_EQ(f.invoke(133, {}), -abi::kEnosys);  // rt_sigsuspend
-    CHECK_EQ(f.invoke(136, {}), -abi::kEnosys);  // rt_sigpending
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
+    CHECK_EQ(f.invoke(140, {}), -abi::kEnosys);  // setpriority
+    CHECK_EQ(f.invoke(141, {}), -abi::kEnosys);  // getpriority
     CHECK_EQ(f.layer->unsupported_total(), 3);
     const auto counts = f.layer->unsupported_syscalls();
     CHECK(counts.find(29) == counts.end());  // ioctl is implemented
-    CHECK_EQ(counts.at(133), 1);
-    CHECK_EQ(counts.at(136), 1);
     CHECK_EQ(counts.at(139), 1);
+    CHECK_EQ(counts.at(140), 1);
+    CHECK_EQ(counts.at(141), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
     CHECK_EQ(f.layer->unsupported_total(), 3);
@@ -4407,8 +5196,10 @@ int main() {
     test_memfd_dup_fcntl_iovec();
     test_ioctl();
     test_time_random_process();
+    test_process_identity_limits();
     test_futex();
     test_signals();
+    test_signal_delivery();
     test_sockets();
     test_sendmsg_recvmsg();
     test_poll_select();
