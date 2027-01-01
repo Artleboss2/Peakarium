@@ -57,7 +57,7 @@ core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
 linking, AArch64 relocations, anonymous memory, virtual files, futexes,
 clocks and minimal signal state, sockets v0 (IPv4/IPv6 stream and
 datagram sockets, AF_UNIX socketpair, sendmsg/recvmsg without ancillary
-data), and ppoll/pselect6 polling.
+data), and ppoll/pselect6/epoll v0 polling.
 `peakarium build` also resolves the
 application label from `resources.arsc`, and a local `peakarium desk` page
 provides an APK upload button that runs the same one-shot build on the
@@ -85,8 +85,8 @@ Work:
    signals enough for the probe and Bionic.    Host-tested v0 cores exist in
    `engine/loader` and `engine/syscall` (the socket v0 core covers IPv4/IPv6
    stream and datagram sockets, AF_UNIX socketpair, and sendmsg/recvmsg iovecs
-   without ancillary data; ppoll and pselect6 cover polling; real signal
-   delivery and the iOS integration remain open).
+   without ancillary data; ppoll, pselect6 and epoll v0 cover polling; real
+   signal delivery and the iOS integration remain open).
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
