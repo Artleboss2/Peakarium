@@ -43,11 +43,15 @@ PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate
 
 It runs the converter on `tools/converter/tests/fixtures/libprobe.so`, checks
 the Mach-O container (arm64 iOS dylib, no writable-and-executable segment,
-`PKRMACH1` metadata), adds it at `Frameworks/libprobe.dylib` inside a copy of
-`xtool/Peakarium.app`, and writes `xtool/Peakarium-signing-gate.ipa`. The IPA
-is unsigned; Sideloadly signs it for the iPhone 11 test. Override paths with
-`--app`, `--fixture`, `--converter`, and `--output`. The shell shows the
-`dlopen` result on its home screen; see `docs/building.md` for the Mac steps.
+`PKRMACH1` metadata), stages the probe inside a copy of `xtool/Peakarium.app`,
+and writes `xtool/Peakarium-signing-gate.ipa`. The IPA is unsigned; Sideloadly
+signs it for the iPhone 11 test. Two layouts are available with `--layout`:
+`loose` (default) adds `Frameworks/libprobe.dylib`; `framework` adds
+`Frameworks/libprobe.framework/libprobe` plus a framework `Info.plist` as the
+Sideloadly fallback. The shell tries the loose path first, then the framework
+path. Override paths with `--app`, `--fixture`, `--converter`, and `--output`;
+`--layout` selects the packaging. The shell shows the `dlopen` result on its
+home screen; see `docs/building.md` for the Mac steps.
 
 ## Build
 
