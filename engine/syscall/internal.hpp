@@ -34,6 +34,16 @@ struct OpenFile {
         Directory,  // directory snapshot served by getdents64
         Memfd,      // anonymous in-memory file
         Socket,     // host socket descriptor
+        Epoll,      // epoll instance with a guest interest list
+    };
+
+    struct EpollRegistration {
+        int fd = -1;
+        std::shared_ptr<OpenFile> target;
+        std::uint32_t events = 0;
+        std::uint64_t data = 0;
+        bool oneshot_disabled = false;
+        bool edge_ready = false;
     };
 
     Kind kind = Kind::HostFile;
@@ -51,6 +61,11 @@ struct OpenFile {
     std::vector<std::uint8_t> mem_data;
     std::size_t mem_pos = 0;
     std::int64_t mem_time_sec = 0;
+
+    // Epoll interest list and wakeup pipe (Epoll kind).
+    std::vector<EpollRegistration> epoll_registrations;
+    int epoll_wake_read = -1;
+    int epoll_wake_write = -1;
 
     OpenFile() = default;
     ~OpenFile();
@@ -171,5 +186,8 @@ void fill_synthetic_stat(const std::string& virtual_path, bool is_dir,
 // Descriptor table helpers shared by the files and sockets groups.
 std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd);
 int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec);
+// Removes epoll registrations for fd and wakes blocked epoll waits.
+// The caller holds impl.mutex.
+void epoll_on_fd_closed(Impl& impl, int fd);
 
 }  // namespace peakarium::syscall
