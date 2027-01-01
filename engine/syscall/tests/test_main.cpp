@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <poll.h>
 #include <string>
 #include <thread>
 #include <time.h>
@@ -1965,18 +1966,408 @@ void test_sendmsg_recvmsg() {
     CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(v6_server)}), 0);
 }
 
+void test_epoll() {
+    Fixture f;
+    auto epoll_create1 = [&](std::uint32_t flags) {
+        return f.invoke(abi::kSysEpollCreate1, {flags});
+    };
+    auto epoll_ctl_event = [&](int epfd, int op, int fd,
+                               const abi::LinuxEpollEvent* event) {
+        return f.invoke(abi::kSysEpollCtl,
+                        {static_cast<std::uint64_t>(static_cast<std::int64_t>(epfd)),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(op)),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(fd)),
+                         ptr_of(event)});
+    };
+    auto epoll_pwait = [&](int epfd, abi::LinuxEpollEvent* events, int maxevents,
+                           int timeout, const std::uint64_t* sigmask = nullptr,
+                           std::uint64_t sigsetsize = 8) {
+        return f.invoke(abi::kSysEpollPwait,
+                        {static_cast<std::uint64_t>(static_cast<std::int64_t>(epfd)),
+                         ptr_of(events),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(maxevents)),
+                         static_cast<std::uint64_t>(static_cast<std::int64_t>(timeout)),
+                         ptr_of(sigmask), sigsetsize});
+    };
+
+    // Creation flags, descriptor state and synthetic anon_inode metadata.
+    CHECK_EQ(sizeof(abi::LinuxEpollEvent), 12);
+    const int ep = static_cast<int>(epoll_create1(0));
+    CHECK(ep >= 0);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(ep), abi::kFGetfd, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(ep), abi::kFGetfl, 0}),
+             static_cast<std::int64_t>(abi::kORdwr));
+    const int ep_clo = static_cast<int>(epoll_create1(abi::kEpollCloexec));
+    CHECK(ep_clo >= 0);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {static_cast<std::uint64_t>(ep_clo), abi::kFGetfd, 0}),
+             static_cast<std::int64_t>(abi::kFdCloexec));
+    CHECK_EQ(epoll_create1(1), -abi::kEinval);
+    CHECK_EQ(epoll_create1(abi::kEpollCloexec | 0x10), -abi::kEinval);
+    abi::LinuxStat epoll_stat{};
+    CHECK_EQ(f.invoke(abi::kSysFstat, {static_cast<std::uint64_t>(ep), ptr_of(&epoll_stat)}),
+             0);
+    CHECK_EQ(epoll_stat.st_mode, 0600);
+    CHECK_EQ(epoll_stat.st_size, 0);
+    char link_buffer[64] = {0};
+    const std::string epoll_link = "/proc/self/fd/" + std::to_string(ep);
+    const std::int64_t link_length =
+        f.invoke(abi::kSysReadlinkat,
+                 {static_cast<std::uint64_t>(static_cast<std::int64_t>(abi::kAtFdcwd)),
+                  ptr_of(epoll_link.c_str()), ptr_of(link_buffer), sizeof(link_buffer)});
+    CHECK_EQ(link_length, static_cast<std::int64_t>(std::string("anon_inode:[eventpoll]").size()));
+    CHECK(std::string(link_buffer, static_cast<std::size_t>(link_length)) ==
+          "anon_inode:[eventpoll]");
+    char scratch = 0;
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(ep), ptr_of(&scratch), 1}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(ep), ptr_of("z"), 1}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(ep), 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysMmap,
+                      {0, 4096, abi::kProtRead | abi::kProtWrite, abi::kMapPrivate,
+                       static_cast<std::uint64_t>(ep), 0}),
+             -abi::kEnodev);
+
+    // epoll_ctl validation and non-pollable targets.
+    const int devnull = static_cast<int>(
+        open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdwr));
+    CHECK(devnull >= 0);
+    int pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair)}),
+             0);
+    abi::LinuxEpollEvent event{};
+    event.events = abi::kEpollIn;
+    event.data = 0x1122334455667788ULL;
+    abi::LinuxEpollEvent out[4]{};
+    CHECK_EQ(epoll_ctl_event(9999, abi::kEpollCtlAdd, pair[0], &event), -abi::kEbadf);
+    CHECK_EQ(epoll_ctl_event(devnull, abi::kEpollCtlAdd, pair[0], &event),
+             -abi::kEinval);
+    CHECK_EQ(epoll_pwait(9999, out, 4, 0), -abi::kEbadf);
+    CHECK_EQ(epoll_pwait(devnull, out, 4, 0), -abi::kEinval);
+    CHECK_EQ(epoll_ctl_event(ep, 99, pair[0], &event), -abi::kEinval);
+    CHECK_EQ(epoll_ctl_event(ep, 99, 9999, nullptr), -abi::kEfault);
+    CHECK_EQ(epoll_ctl_event(ep, 99, 9999, &event), -abi::kEbadf);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], nullptr), -abi::kEfault);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, 9999, &event), -abi::kEbadf);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, ep, &event), -abi::kEinval);
+    const int ep2 = static_cast<int>(epoll_create1(0));
+    CHECK(ep2 >= 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, ep2, &event), -abi::kEopnotsupp);
+    event.events = abi::kEpollExclusive;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], &event), -abi::kEinval);
+    event.events = abi::kEpollWakeup;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], &event), -abi::kEinval);
+    event.events = 0x800;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], &event), -abi::kEinval);
+    event.events = abi::kEpollIn;
+    event.data = 0x1122334455667788ULL;
+
+    const int regular = static_cast<int>(open_at(
+        f, abi::kAtFdcwd, "/data/data/com.example.probe/epoll.txt",
+        abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0600));
+    CHECK(regular >= 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, regular, &event), -abi::kEperm);
+    const int directory = static_cast<int>(
+        open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe",
+                abi::kORdonly | abi::kODirectory));
+    CHECK(directory >= 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, directory, &event), -abi::kEperm);
+    const int memfd = static_cast<int>(
+        f.invoke(abi::kSysMemfdCreate, {ptr_of("epoll"), 0}));
+    CHECK(memfd >= 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, memfd, &event), -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(regular)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(directory)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(memfd)}), 0);
+
+    // Register, empty waits, argument and signal-mask validation.
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], &event), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair[0], &event), -abi::kEexist);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(epoll_pwait(ep, nullptr, 4, 0), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 0, 0), -abi::kEinval);
+    CHECK_EQ(epoll_pwait(ep, out, -1, 0), -abi::kEinval);
+    CHECK_EQ(epoll_pwait(ep, out, static_cast<int>(abi::kMaxEpollEvents + 1), 0),
+             -abi::kEinval);
+    std::uint64_t blocked_mask = 0;
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0, &blocked_mask, 4), -abi::kEinval);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0, &blocked_mask, 8), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0, nullptr, 7), 0);
+    const auto first_timeout = std::chrono::steady_clock::now();
+    CHECK_EQ(epoll_pwait(ep, out, 4, 10), 0);
+    CHECK(std::chrono::steady_clock::now() - first_timeout >=
+          std::chrono::milliseconds(5));
+
+    // Level-triggered readability repeats; levels clear after a drain.
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of("x"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK((out[0].events & abi::kEpollIn) != 0);
+    CHECK_EQ(out[0].events & ~abi::kEpollIn, 0U);
+    CHECK_EQ(out[0].data, 0x1122334455667788ULL);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    char byte = 0;
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'x');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of("y"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep, nullptr, 4, 0), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'y');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+
+    // Blocking wait wakes when another thread writes to the peer.
+    std::thread writer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const std::uint64_t args[6] = {static_cast<std::uint64_t>(pair[1]),
+                                       ptr_of("w"), 1, 0, 0, 0};
+        f.layer->handle(abi::kSysWrite, args);
+    });
+    const auto wake_start = std::chrono::steady_clock::now();
+    CHECK_EQ(epoll_pwait(ep, out, 4, 2000), 1);
+    const auto wake_elapsed = std::chrono::steady_clock::now() - wake_start;
+    CHECK(wake_elapsed >= std::chrono::milliseconds(5));
+    CHECK(wake_elapsed < std::chrono::seconds(2));
+    CHECK_EQ(out[0].data, 0x1122334455667788ULL);
+    writer.join();
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'w');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+
+    // A blocked wait wakes when another thread adds an already-ready fd.
+    int pair_b[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_b)}),
+             0);
+    abi::LinuxEpollEvent writable{};
+    writable.events = abi::kEpollOut;
+    writable.data = 0x22;
+    std::thread adder([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const std::uint64_t args[6] = {static_cast<std::uint64_t>(ep), abi::kEpollCtlAdd,
+                                       static_cast<std::uint64_t>(pair_b[0]),
+                                       ptr_of(&writable), 0, 0};
+        f.layer->handle(abi::kSysEpollCtl, args);
+    });
+    const auto add_wake_start = std::chrono::steady_clock::now();
+    CHECK_EQ(epoll_pwait(ep, out, 4, 2000), 1);
+    const auto add_wake_elapsed = std::chrono::steady_clock::now() - add_wake_start;
+    CHECK(add_wake_elapsed >= std::chrono::milliseconds(5));
+    CHECK(add_wake_elapsed < std::chrono::seconds(2));
+    CHECK_EQ(out[0].data, 0x22);
+    CHECK((out[0].events & abi::kEpollOut) != 0);
+    adder.join();
+
+    // maxevents limits the batch; DEL ignores the event pointer.
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_b[0], nullptr), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_b[0], nullptr), -abi::kEnoent);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlMod, pair_b[0], &writable),
+             -abi::kEnoent);
+    int pair_g[2] = {-1, -1};
+    int pair_h[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_g)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_h)}),
+             0);
+    abi::LinuxEpollEvent writable_g{};
+    writable_g.events = abi::kEpollOut | abi::kEpollOneshot;
+    writable_g.data = 0x33;
+    abi::LinuxEpollEvent writable_h{};
+    writable_h.events = abi::kEpollOut | abi::kEpollOneshot;
+    writable_h.data = 0x44;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_g[0], &writable_g), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_h[0], &writable_h), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 1, 0), 1);
+    const std::uint64_t first_batch = out[0].data;
+    CHECK(first_batch == 0x33 || first_batch == 0x44);
+    CHECK((out[0].events & abi::kEpollOut) != 0);
+    CHECK_EQ(epoll_pwait(ep, out, 1, 0), 1);
+    const std::uint64_t second_batch = out[0].data;
+    CHECK(first_batch != second_batch);
+    CHECK(second_batch == 0x33 || second_batch == 0x44);
+    CHECK((out[0].events & abi::kEpollOut) != 0);
+    CHECK_EQ(epoll_pwait(ep, out, 1, 0), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_g[0], nullptr), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_h[0], nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_g[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_g[1])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_h[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_h[1])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_b[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_b[1])}), 0);
+
+    // EPOLLONESHOT disables delivery until EPOLL_CTL_MOD re-arms it.
+    int pair_c[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_c)}),
+             0);
+    abi::LinuxEpollEvent oneshot{};
+    oneshot.events = abi::kEpollIn | abi::kEpollOneshot;
+    oneshot.data = 3;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_c[0], &oneshot), 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair_c[1]), ptr_of("a"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 3);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    oneshot.events = abi::kEpollIn;
+    oneshot.data = 4;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlMod, pair_c[0], &oneshot), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 4);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair_c[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'a');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_c[0], nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_c[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_c[1])}), 0);
+
+    // EPOLLET is edge-like until a wait observes the descriptor not ready
+    // or EPOLL_CTL_MOD resets it.
+    int pair_d[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_d)}),
+             0);
+    abi::LinuxEpollEvent edge{};
+    edge.events = abi::kEpollIn | abi::kEpollEt;
+    edge.data = 5;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_d[0], &edge), 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair_d[1]), ptr_of("a"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 5);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    edge.data = 6;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlMod, pair_d[0], &edge), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 6);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair_d[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'a');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair_d[1]), ptr_of("b"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 6);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair_d[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(byte, 'b');
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_d[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_d[1])}), 0);
+
+    // Peer hangup, closed target pruning and a host character device.
+    int pair_e[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_e)}),
+             0);
+    abi::LinuxEpollEvent hangup{};
+    hangup.events = abi::kEpollIn;
+    hangup.data = 7;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_e[0], &hangup), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_e[1])}), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK((out[0].events & abi::kEpollHup) != 0);
+    CHECK_EQ(out[0].data, 7);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_e[0])}), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 0);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_e[0], nullptr), -abi::kEbadf);
+
+#if defined(POLLRDHUP)
+    // EPOLLRDHUP is reported when the peer shuts down its write side.
+    int pair_r[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_r)}),
+             0);
+    abi::LinuxEpollEvent rdhup{};
+    rdhup.events = abi::kEpollIn | abi::kEpollRdhup;
+    rdhup.data = 0x44;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, pair_r[0], &rdhup), 0);
+    CHECK_EQ(f.invoke(abi::kSysShutdown,
+                      {static_cast<std::uint64_t>(pair_r[1]), abi::kShutWr}),
+             0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK((out[0].events & abi::kEpollRdhup) != 0);
+    CHECK_EQ(out[0].data, 0x44);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, pair_r[0], nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_r[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_r[1])}), 0);
+#endif
+
+    abi::LinuxEpollEvent null_event{};
+    null_event.events = abi::kEpollOut;
+    null_event.data = 8;
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlAdd, devnull, &null_event), 0);
+    CHECK_EQ(epoll_pwait(ep, out, 4, 0), 1);
+    CHECK((out[0].events & abi::kEpollOut) != 0);
+    CHECK_EQ(out[0].data, 8);
+    CHECK_EQ(epoll_ctl_event(ep, abi::kEpollCtlDel, devnull, nullptr), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(devnull)}), 0);
+
+    // Closing one descriptor of a dup pair leaves the epoll instance alive.
+    const int ep_dup = static_cast<int>(
+        f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(ep)}));
+    CHECK(ep_dup >= 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(ep)}), 0);
+    int pair_f[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair_f)}),
+             0);
+    abi::LinuxEpollEvent dup_event{};
+    dup_event.events = abi::kEpollIn;
+    dup_event.data = 9;
+    CHECK_EQ(epoll_ctl_event(ep_dup, abi::kEpollCtlAdd, pair_f[0], &dup_event), 0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair_f[1]), ptr_of("f"), 1}),
+             1);
+    CHECK_EQ(epoll_pwait(ep_dup, out, 4, 0), 1);
+    CHECK_EQ(out[0].data, 9);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair_f[0]), ptr_of(&byte), 1}),
+             1);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_f[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair_f[1])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(ep_dup)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(ep_clo)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(ep2)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])}), 0);
+}
+
 void test_unsupported() {
     Fixture f;
-    CHECK_EQ(f.invoke(abi::kSysEpollCreate1, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(abi::kSysEpollCreate1, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(abi::kSysEpollCtl, {}), -abi::kEnosys);
-    CHECK_EQ(f.invoke(abi::kSysEpollPwait, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(29, {}), -abi::kEnosys);  // ioctl
+    CHECK_EQ(f.invoke(29, {}), -abi::kEnosys);
+    CHECK_EQ(f.invoke(133, {}), -abi::kEnosys);  // rt_sigsuspend
+    CHECK_EQ(f.invoke(136, {}), -abi::kEnosys);  // rt_sigpending
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
     CHECK_EQ(f.layer->unsupported_total(), 5);
     const auto counts = f.layer->unsupported_syscalls();
-    CHECK_EQ(counts.at(abi::kSysEpollCreate1), 2);
-    CHECK_EQ(counts.at(abi::kSysEpollCtl), 1);
-    CHECK_EQ(counts.at(abi::kSysEpollPwait), 1);
+    CHECK_EQ(counts.at(29), 2);
+    CHECK_EQ(counts.at(133), 1);
+    CHECK_EQ(counts.at(136), 1);
     CHECK_EQ(counts.at(139), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
@@ -2594,6 +2985,7 @@ int main() {
     test_sockets();
     test_sendmsg_recvmsg();
     test_poll_select();
+    test_epoll();
     test_unsupported();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d failure(s) out of %d check(s)\n", g_failures, g_checks);
