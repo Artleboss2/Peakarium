@@ -26,11 +26,28 @@ struct DirEntry {
     std::string name;
 };
 
+enum class MountKind {
+    SyntheticDir,
+    HostData,
+    HostSystem,
+    Device,
+};
+
+struct ResolvedPath {
+    MountKind kind = MountKind::SyntheticDir;
+    std::filesystem::path host_path;
+    std::string virtual_path;
+    std::vector<std::string> entries;  // synthetic dirs only
+    bool host_exists = false;
+    bool host_is_dir = false;
+    bool host_is_symlink = false;
+};
+
 /// One open file description. Duplicated descriptors share the same
 /// shared_ptr, so offsets and flags are shared like Linux dup(2).
 struct OpenFile {
     enum class Kind {
-        HostFile,   // regular file or device backed by a host fd
+        HostFile,   // regular file, pipe or device backed by a host fd
         Directory,  // directory snapshot served by getdents64
         Memfd,      // anonymous in-memory file
         Socket,     // host socket descriptor
@@ -52,15 +69,32 @@ struct OpenFile {
     std::uint64_t linux_flags = 0;
     std::string virtual_path;
     std::filesystem::path host_path;
+    // HostSystem opens are read-only from the guest's point of view, even
+    // when host permissions would allow metadata changes through the fd.
+    bool read_only = false;
+    // /dev/null, /dev/random and /dev/urandom are virtual device nodes; guest
+    // metadata changes must not touch the host device files.
+    bool device_node = false;
 
     // Directory snapshot (Directory kind).
     std::vector<DirEntry> dir_entries;
     std::size_t dir_index = 0;
 
-    // Memfd contents (Memfd kind).
+    // Memfd contents and synthetic metadata (Memfd kind).
     std::vector<std::uint8_t> mem_data;
     std::size_t mem_pos = 0;
-    std::int64_t mem_time_sec = 0;
+    std::uint32_t mem_mode = linux_abi::kSIfreg | 0600U;
+    std::uint32_t mem_uid = 0;
+    std::uint32_t mem_gid = 0;
+    std::int64_t mem_atime_sec = 0;
+    std::uint64_t mem_atime_nsec = 0;
+    std::int64_t mem_mtime_sec = 0;
+    std::uint64_t mem_mtime_nsec = 0;
+    std::int64_t mem_ctime_sec = 0;
+    std::uint64_t mem_ctime_nsec = 0;
+
+    // Local flock state for descriptors without host-backed locking.
+    int flock_mode = 0;
 
     // Epoll interest list and wakeup pipe (Epoll kind).
     std::vector<EpollRegistration> epoll_registrations;
@@ -107,6 +141,7 @@ struct SyscallImpl {
     std::filesystem::path system_root;
     std::string cwd = "/";
     std::uint64_t page_size = 4096;
+    std::uint32_t umask_value = 0022U;
 
     std::mutex mutex;
 
@@ -139,6 +174,7 @@ struct SyscallImpl {
     // Syscall groups.
     std::int64_t handle_memory(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_files(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_file_meta(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_ioctl(const std::uint64_t* args);
     std::int64_t handle_process(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_sockets(std::uint64_t number, const std::uint64_t* args);
@@ -183,6 +219,11 @@ void append_synthetic_entries(std::vector<DirEntry>& entries,
 void fill_linux_stat_from_host(const struct stat& host, linux_abi::LinuxStat& out);
 void fill_synthetic_stat(const std::string& virtual_path, bool is_dir,
                          linux_abi::LinuxStat& out);
+// Shared path lookup wrappers for the file-metadata syscall group.
+std::int64_t resolve_guest_path(Impl& impl, int dirfd, const std::string& raw,
+                                bool allow_final_symlink, ResolvedPath& out);
+std::int64_t writable_guest_path(Impl& impl, const std::string& raw,
+                                 const ResolvedPath& resolved, bool allow_root);
 
 // Descriptor table and open-file flag helpers shared by the syscall groups.
 std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd);
