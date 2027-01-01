@@ -548,6 +548,27 @@ int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec) {
     return fd;
 }
 
+std::int64_t apply_file_status_flags(OpenFile& file, std::uint64_t linux_flags) {
+    if ((file.kind == OpenFile::Kind::HostFile ||
+         file.kind == OpenFile::Kind::Socket) &&
+        file.host_fd >= 0) {
+        int host_flags = 0;
+#ifdef O_APPEND
+        if ((linux_flags & linux_abi::kOAppend) != 0) host_flags |= O_APPEND;
+#endif
+#ifdef O_NONBLOCK
+        if ((linux_flags & linux_abi::kONonblock) != 0) host_flags |= O_NONBLOCK;
+#endif
+#ifdef F_SETFL
+        if (::fcntl(file.host_fd, F_SETFL, host_flags) != 0) {
+            return fail_host_errno(errno);
+        }
+#endif
+    }
+    file.linux_flags = linux_flags;
+    return 0;
+}
+
 std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args) {
     if (number == linux_abi::kSysOpenat) {
         const int dirfd = static_cast<std::int32_t>(args[0]);
@@ -1063,24 +1084,9 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         }
         if (command == linux_abi::kFSetfl) {
             const std::uint64_t changeable = linux_abi::kOAppend | linux_abi::kONonblock;
-            file->linux_flags = (file->linux_flags & ~changeable) | (argument & changeable);
-            if ((file->kind == OpenFile::Kind::HostFile ||
-                 file->kind == OpenFile::Kind::Socket) &&
-                file->host_fd >= 0) {
-                int host_flags = 0;
-#ifdef O_APPEND
-                if ((file->linux_flags & linux_abi::kOAppend) != 0) host_flags |= O_APPEND;
-#endif
-#ifdef O_NONBLOCK
-                if ((file->linux_flags & linux_abi::kONonblock) != 0) host_flags |= O_NONBLOCK;
-#endif
-#ifdef F_SETFL
-                if (::fcntl(file->host_fd, F_SETFL, host_flags) != 0) {
-                    return fail_host_errno(errno);
-                }
-#endif
-            }
-            return 0;
+            const std::uint64_t updated =
+                (file->linux_flags & ~changeable) | (argument & changeable);
+            return apply_file_status_flags(*file, updated);
         }
         return -linux_abi::kEinval;
     }
