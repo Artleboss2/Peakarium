@@ -1,12 +1,13 @@
 # Architecture
 
 Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`),
-the signing gate harness, `peakarium build` (with `resources.arsc` label
-resolution), the local `peakarium desk` upload page, the loader v0 core
-(`engine/loader`) and the syscall layer v0 core (`engine/syscall`, including
-memory, files, filesystem metadata, sockets, ioctl, polling, process
-identity/limits and signals) exist; paths marked "planned" do not exist yet.
-The engine cores are portable C++20 with tests on the build machine, not yet
+the signing gate harness (`loose` dylib and `framework` layouts), `peakarium
+build` (with `resources.arsc` label resolution), the local `peakarium desk`
+upload page, the loader v0 core (`engine/loader`), the syscall layer v0 core
+(`engine/syscall`, including memory, files, filesystem metadata, sockets,
+ioctl, polling, process identity/limits and signals) and the Guest System v0
+core (`engine/guest`) exist; paths marked "planned" do not exist yet. The
+engine cores are portable C++20 with tests on the build machine, not yet
 wired into the xtool app or run on the iPhone.
 
 ## Decisions
@@ -36,8 +37,10 @@ wired into the xtool app or run on the iPhone.
 
 `peakarium` is a Python 3 command-line tool (standard library only). It
 inspects APKs (`inspect`), stages the milestone 1 signing-gate IPA
-(`signing-gate`: convert the probe fixture, add `Frameworks/libprobe.dylib`,
-and zip the xtool-built app), builds an unsigned IPA from an APK (`build`),
+(`signing-gate`: convert the probe fixture, add `Frameworks/libprobe.dylib`
+(`--layout loose`, default) or `Frameworks/libprobe.framework/libprobe`
+(`--layout framework`, fallback), and zip the xtool-built app), builds an
+unsigned IPA from an APK (`build`),
 and serves a local upload page (`desk`). Heavy conversion code is the separate
 native tool called by it.
 
@@ -60,9 +63,9 @@ Stages of `peakarium build` (milestone 1; v0 exists):
    container. Copy imported/system libraries only if the runtime does not
    provide them.
 4. **Stage**: copy the app shell and runtime (from the base app), add
-   `Frameworks/` containers (loose dylibs first; embedded `.framework`
-   bundles if the milestone 1 signing gate requires them), `Payload/` assets,
-   and `peakarium.json`.
+   `Frameworks/` containers (loose dylibs first; the signing gate can stage
+   the probe as an embedded `.framework` bundle with `--layout framework` if
+   Sideloadly requires it), `Payload/` assets, and `peakarium.json`.
 5. **Package**: build the shell with `xtool dev build --ipa --configuration
    release` when the shell is built from source, inject the converted payload,
    and zip the `.ipa`. The user signs with Sideloadly.
@@ -115,8 +118,9 @@ avoids delivering a Darwin signal inside host frameworks.
 ### App shell (`Sources/Peakarium`, `Sources/PeakariumCore`)
 
 - `PeakariumApp`: one window, one `LaunchState`; when
-  `Frameworks/libprobe.dylib` is present it runs the milestone 1 signing gate
-  and hands the `dlopen` result to `HomeView`.
+  `Frameworks/libprobe.dylib` or `Frameworks/libprobe.framework/libprobe` is
+  present it runs the milestone 1 signing gate and hands the `dlopen` result
+  to `HomeView`.
 - `HomeView`: shows no application, a ready application, or an incompatible
   manifest; when present it also shows the signing gate line. Later it gains
   Start, a frame-rate counter, and Quit.
@@ -130,13 +134,13 @@ avoids delivering a Darwin signal inside host frameworks.
 | --- | --- | --- |
 | Loader | `engine/loader` | Android linker semantics: load groups, namespaces, symbol lookup and versions, RELA/RELR/APS2/IRELATIVE relocations, TLS, `init_array`, `dlopen`/`dlsym`/`dl_iterate_phdr`. Opens containers with `dlopen`, writes only data. v0 core exists (portable, tested); see below. |
 | Syscall layer | `engine/syscall` | Memory, files and descriptors, filesystem metadata, threads/futex, signals, time, sockets, polling, ioctl, process identity/credentials/limits, memfd/ashmem, `/proc` minimum, Android properties. Linux numbers never reach Darwin. v0 core exists (portable, tested); see below. |
-| Guest system | `engine/guest` (planned) | Bionic (`libc`, `libm`, `libdl`), `ld-android`, NDK front libraries (`liblog`, `libandroid`, `libEGL`, `libGLESv2`, `libvulkan`, `libOpenSLES`, `libaaudio`, ...). Prebuilt, pinned, with provenance. |
+| Guest system | `engine/guest` | Bionic (`libc`, `libm`, `libdl`), `ld-android`, NDK front libraries (`liblog`, `libandroid`, `libEGL`, `libGLESv2`, `libvulkan`, `libOpenSLES`, `libaaudio`, ...). Prebuilt, pinned, with provenance. Guest System v0 core exists (portable, tested): host-backed fronts for a narrow libc/libm set, `liblog`, assets, EGL/GLES2 subset, AAudio and OpenSL ES, wired to the loader and syscall layer; Bionic and the iOS host backends are still to do. See below. |
 | Mini-JVM | `engine/java` (planned) | `JNIEnv`, class and method registry, field and native-method binding, thin stand-ins for the Java framework classes Unity calls. No DEX execution. |
 | Graphics | `engine/graphics` (planned) | EGL/GLES/Vulkan host bridge, `CAMetalLayer` presentation, swapchain copy, surface lifetime, GPU background gate. |
 | Audio and input | `engine/media` (planned) | AAudio/OpenSL ES on `AVAudioEngine`; touch/keys/controller on UIKit. |
 | Converter | `tools/converter` (build time) | Rewrites arm64 code and writes Mach-O containers. Runs on the build machine, tested on fixtures. v0 exists (milestone 1, step 1); layout in [`container-format.md`](container-format.md). |
 
-#### Loader and syscall cores v0
+#### Loader, syscall and Guest System cores v0
 
 Both cores are portable C++20 with no external dependencies, tested on the
 build machine (`make -C engine/loader test`, `make -C engine/syscall test`).
@@ -355,6 +359,60 @@ group/session, resource limits, `getrusage`/`times`/`getcpu`, `prctl`
   host `FIONREAD` behavior, non-Linux resource-limit initialization and the
   Darwin compile are compile-guarded or not exercised on a Mac or iPhone yet.
 
+- **Guest System v0 core** (`engine/guest`, `make -C engine/guest test`) is a
+  portable C++20 core, one `GuestSystem` per process (D7; a second instance
+  throws `std::logic_error`). It holds the syscall layer, installs the active
+  front state, builds `loader::LoadOptions` with the AArch64 syscall veneer
+  address, `host_libraries()` and a `host_resolver`, and exposes
+  `dispatch_syscall(number, args[6])`, `resolve_host_symbol` and
+  `supported_symbols`. Hosts implement `GuestHost` (`log`, `graphics`,
+  `audio`), `GraphicsHost` and `AudioHost`; a missing host makes the related
+  fronts refuse calls. The fronts are:
+  - **libc/libm subset**: `malloc`/`calloc`/`realloc`/`free`, `mem*`, `str*`,
+    `sinf`/`cosf`/`sqrtf`/`fabsf`/`floorf`/`ceilf`/`fmodf`, `__errno`,
+    `abort`, `__stack_chk_fail` and `__assert2`. This is a narrow host-backed
+    set, not AOSP Bionic: any other libc symbol fails loader resolution.
+  - **liblog**: `__android_log_print`, `__android_log_write`,
+    `__android_log_vprint` and `__android_log_assert` route to
+    `GuestHost::log`; the assert form logs and aborts.
+  - **libandroid assets**: `AAssetManager_fromJava`, `AAssetManager_open`,
+    `AAsset_read`, `AAsset_seek`, `AAsset_getLength`,
+    `AAsset_getRemainingLength`, `AAsset_getBuffer`, `AAsset_isAllocated` and
+    `AAsset_close` read a host directory (`assets_dir`, `Payload/` on device).
+    Paths that are absolute, contain backslashes or `..` components, escape
+    the directory through symlinks, or exceed 256 MiB are refused.
+  - **EGL 1.4 / GLES2 subset**: EGL display/config/window surface/context
+    (ES2 or ES3 client version), make-current, swap buffers, query string,
+    query surface, error and `eglGetProcAddress`; GLES2 viewport, clear,
+    enable/disable, shaders/programs, vertex attributes, draw arrays, buffers,
+    uniforms (`1i`, `1f`, `4f`, `Matrix4fv`) and state queries. Calls without
+    a current context set `GL_INVALID_OPERATION`; the host `GraphicsHost`
+    records or performs the actual work and supplies `last_gl_error`.
+  - **AAudio**: builder and output stream with blocking `write`, PCM I16 or
+    float, default sample rate 48000 and 2 channels when unspecified, states
+    OPEN/STARTED/PAUSED/FLUSHED/STOPPED/CLOSED, getters, timestamp and
+    `waitForStateChange`. Input streams, data callbacks and non-public
+    extensions return `AAUDIO_ERROR_UNIMPLEMENTED`; absent audio host returns
+    `AAUDIO_ERROR_UNAVAILABLE`.
+  - **OpenSL ES**: `slCreateEngine`, the engine interface, output mix and an
+    audio player using `SLDataLocator_AndroidSimpleBufferQueue` and PCM I16,
+    with the `SL_IID_ENGINE`, `SL_IID_PLAY`, `SL_IID_BUFFERQUEUE` and
+    `SL_IID_ANDROIDSIMPLEBUFFERQUEUE` interface IDs. `Enqueue` writes through
+    the audio host while PLAYING and keeps buffers pending before PLAYING;
+    `Clear`, play state, position and queue state are covered. The buffer-queue
+    vtable has the four standard slots (`Enqueue`, `Clear`, `GetState`,
+    `RegisterCallback`); `RegisterCallback` with null succeeds, whereas a
+    non-null callback returns `SL_RESULT_FEATURE_UNSUPPORTED` because v0 has no
+    audio callback thread (a callback-driven refill loop must enqueue while
+    PLAYING instead). Recorder, MIDI, listener, 3D group, LED/vibra devices,
+    metadata and extensions return `SL_RESULT_FEATURE_UNSUPPORTED`; unsupported
+    sink/source locators are refused.
+
+  The iOS host implementations (Bionic prebuilt from pinned AOSP sources,
+  ANGLE over Metal, `CAMetalLayer`, `AVAudioEngine`, dyld mapping and TSD slot
+  6) and the xtool app wiring do not exist yet. Guest code is not executed by
+  this core; tests use in-memory host recorders and a synthetic container.
+
 ### Library conversion (build time)
 
 An Android `.so` and a Darwin dylib use the same instruction set, so the code
@@ -519,5 +577,6 @@ Peakarium/
 └── engine/
     ├── loader/                 loader v0 core (portable C++20, tested)
     ├── syscall/                Linux syscall layer v0 core (portable C++20, tested)
-    └── guest/, java/, graphics/, media/   planned runtime (milestone 1+)
+    ├── guest/                  Guest System v0 core (portable C++20, tested)
+    └── java/, graphics/, media/   planned runtime (milestone 1+)
 ```
