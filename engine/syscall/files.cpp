@@ -290,6 +290,7 @@ int lowest_free_fd_locked(Impl& impl, int minimum) {
 }
 
 void close_fd_locked(Impl& impl, int fd) {
+    epoll_on_fd_closed(impl, fd);
     impl.fds.erase(fd);
     impl.fd_cloexec.erase(fd);
 }
@@ -349,6 +350,16 @@ std::int64_t fstat_file(Impl& impl, OpenFile& file, linux_abi::LinuxStat& out) {
         out.st_atime_sec = out.st_mtime_sec = out.st_ctime_sec = file.mem_time_sec;
         return 0;
     }
+    if (file.kind == OpenFile::Kind::Epoll) {
+        fill_synthetic_stat(file.virtual_path, false, out);
+        // Linux anon_inode epoll descriptors report mode 0600 with no type
+        // bits, size 0 and nlink 1.
+        out.st_mode = 0600U;
+        out.st_nlink = 1;
+        out.st_size = 0;
+        out.st_blocks = 0;
+        return 0;
+    }
     struct stat st {};
     if (::fstat(file.host_fd, &st) != 0) return fail_host_errno(errno);
     fill_linux_stat_from_host(st, out);
@@ -383,6 +394,7 @@ std::int64_t do_read(Impl& impl, int fd, std::uint64_t buffer, std::size_t count
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
+    if (file->kind == OpenFile::Kind::Epoll) return -linux_abi::kEinval;
     void* destination =
         count == 0 ? nullptr : reinterpret_cast<void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -407,6 +419,7 @@ std::int64_t do_write(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
+    if (file->kind == OpenFile::Kind::Epoll) return -linux_abi::kEinval;
     const void* source =
         count == 0 ? nullptr : reinterpret_cast<const void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -442,7 +455,9 @@ std::int64_t do_pread(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
-    if (file->kind == OpenFile::Kind::Socket) return -linux_abi::kEspipe;
+    if (file->kind == OpenFile::Kind::Socket || file->kind == OpenFile::Kind::Epoll) {
+        return -linux_abi::kEspipe;
+    }
     void* destination =
         count == 0 ? nullptr : reinterpret_cast<void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -469,7 +484,9 @@ std::int64_t do_pwrite(Impl& impl, int fd, std::uint64_t buffer, std::size_t cou
     auto file = lookup_fd(impl, fd);
     if (!file) return -linux_abi::kEbadf;
     if (file->kind == OpenFile::Kind::Directory) return -linux_abi::kEisdir;
-    if (file->kind == OpenFile::Kind::Socket) return -linux_abi::kEspipe;
+    if (file->kind == OpenFile::Kind::Socket || file->kind == OpenFile::Kind::Epoll) {
+        return -linux_abi::kEspipe;
+    }
     const void* source =
         count == 0 ? nullptr : reinterpret_cast<const void*>(static_cast<std::uintptr_t>(buffer));
     if (file->kind == OpenFile::Kind::Memfd) {
@@ -709,6 +726,7 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
             return -linux_abi::kEspipe;
         }
         if (whence < 0 || whence > 2) return -linux_abi::kEinval;
+        if (file->kind == OpenFile::Kind::Epoll) return 0;
         if (file->kind == OpenFile::Kind::Memfd) {
             std::lock_guard<std::mutex> lock(mutex);
             std::int64_t base = 0;
