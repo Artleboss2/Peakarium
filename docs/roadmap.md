@@ -34,8 +34,9 @@ Android breadth. A self-built "Peakarium Probe" (NDK, arm64, no Java logic)
 draws a rotating colored triangle with OpenGL ES 2, plays a short tone, logs
 one line, and reacts to touch.
 
-Status: started. Build-time tools and runtime cores v0 exist on main; the
-iPhone signing gate check is still open.
+Status: started. Build-time tools and runtime cores v0 (loader, syscall, Guest
+System core) exist on main; iOS host integration and the iPhone signing gate
+check are still open.
 
 Converter v0 exists in `tools/converter` (C++20, `make`, tests). It reads an
 AArch64 `ET_DYN` shared object, finds function ranges in `.eh_frame` and the
@@ -55,9 +56,11 @@ inspects, plans, converts every arm64-v8a library, stages `Frameworks/` +
 `Payload/` + `peakarium.json` and packages an unsigned IPA against a prebuilt
 xtool app bundle. `peakarium desk` serves the same one-shot build from a local
 loopback upload page. `peakarium signing-gate` stages a test IPA with a
-converted container in `Frameworks/`, and the shell reports the `dlopen`
-result on screen; the Mac build, Sideloadly signing and iPhone 11 run are
-still to be done.
+converted container in `Frameworks/libprobe.dylib` by default, or as
+`Frameworks/libprobe.framework/libprobe` (`--layout framework`, with a
+framework `Info.plist`) as the Sideloadly fallback, and the shell reports the
+`dlopen` result on screen; the Mac build, Sideloadly signing and iPhone 11 run
+are still to be done.
 
 The portable loader v0 core (`engine/loader`) and Linux syscall layer v0 core
 (`engine/syscall`) are C++20 with tests on the build machine, not yet wired
@@ -71,11 +74,19 @@ clocks, process identity/credentials/groups/resource limits, rusage, times and
 getcpu, `prctl` state, and signals v0 (actions, masks, queued pending records
 with realtime FIFO and payloads, kill/tkill/tgkill/sigqueueinfo,
 sigsuspend/sigtimedwait, sigaltstack metadata, synchronous handler delivery,
-terminated/stopped state). Documented open areas: the completed signing gate
-check, iOS integration of the loader and syscall cores (dyld mapping, TSD
-slot 6, syscall helper, runtime start), guest system v0, and the probe app
-pipeline. The feature inventory and documented v0 limits are in
-`docs/architecture.md`.
+terminated/stopped state).
+
+The portable Guest System v0 core (`engine/guest`) is also C++20 with tests on
+the build machine. It wires the loader and syscall layer to host-backed fronts
+for a narrow libc/libm set, `liblog`, `AAssetManager` assets over a host
+directory, an EGL 1.4/GLES2 subset for the triangle, AAudio (blocking PCM
+I16/float output) and OpenSL ES (engine, output mix and Android simple buffer
+queue player). It is not AOSP Bionic, and the iOS host backends
+(ANGLE/Metal, `CAMetalLayer`, `AVAudioEngine`) are not written yet.
+Documented open areas: the completed signing gate check, iOS integration of
+the loader, syscall and guest cores (dyld mapping, TSD slot 6, syscall helper,
+runtime start), Bionic prebuilt and host backends, and the probe app pipeline.
+The feature inventory and documented v0 limits are in `docs/architecture.md`.
 
 Work:
 
@@ -84,14 +95,17 @@ Work:
    with reasons. Unit tests on small assembled fixtures for each rewrite and
    each refusal. Done for `TPIDR_EL0`, moves through `x18`, `svc #0` and
    baseline A64 `x18` rewriting (SVE/SME words are refused as unsupported).
-   The signing gate harness is in place; run it on the iPhone 11 next.
+   The signing gate harness is in place with `loose` and `framework`
+   packaging layouts; run it on the iPhone 11 next.
 2. Signing gate: build the probe IPA, install with Sideloadly on the iPhone
    11, confirm the app loads a converted container from `Frameworks/` with
    no JIT and no certificate import. If Sideloadly does not re-sign nested
    dylibs correctly, fix the packaging before writing more code. Harness:
-   `peakarium signing-gate` stages the test IPA and the shell reports the
-   `dlopen` result; `docs/building.md` has the Mac steps. This check is still
-   open until it runs on the iPhone 11.
+   `peakarium signing-gate` stages the test IPA with `--layout loose`
+   (`Frameworks/libprobe.dylib`, default) or `--layout framework`
+   (`Frameworks/libprobe.framework/libprobe`), and the shell tries both paths
+   and reports the `dlopen` result; `docs/building.md` has the Mac steps.
+   This check is still open until it runs on the iPhone 11.
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
    signals enough for the probe and Bionic. Host-tested v0 cores exist in
    `engine/loader` and `engine/syscall`; the syscall v0 inventory and its
@@ -99,9 +113,11 @@ Work:
    and full signal semantics (guest sigframes/rt_sigreturn, real alternate
    stack switching, asynchronous interruption of blocking waits), plus
    enforcing resource limits beyond `RLIMIT_NOFILE`.
-4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
-   ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
-   stub for the tone.
+4. Guest system v0: portable C++20 core with host-backed libc/libm subset,
+   `liblog`, `libandroid` assets, EGL/GLES2 subset, AAudio and OpenSL ES fronts
+   exists in `engine/guest` and is wired to the loader and syscall layer.
+   Remaining: Bionic prebuilt (AOSP arm64), ANGLE built for iOS with Metal,
+   `CAMetalLayer` host view, `AVAudioEngine` host audio and iOS wiring.
 5. `peakarium build`: convert, stage, package the probe IPA. The build-time
    APK pipeline exists (`peakarium build <apk>` and the local `peakarium desk`
    upload page write an unsigned IPA with converted libraries, assets and
