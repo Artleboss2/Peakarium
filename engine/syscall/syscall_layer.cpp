@@ -11,6 +11,7 @@
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 
@@ -509,6 +510,9 @@ SyscallLayer::SyscallLayer(SyscallConfig config) : impl_(std::make_unique<Syscal
                            ? static_cast<std::uint64_t>(page)
                            : 4096ULL;
 
+    impl_->owner_thread = std::this_thread::get_id();
+    initialize_process_state(*impl_);
+
     // Standard descriptors are private duplicates so guest close() never
     // closes the host process stdio.
     install_standard_fd(impl_->fds, 0, duplicate_standard_fd(STDIN_FILENO), false);
@@ -536,6 +540,8 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
     if (args == nullptr) return -linux_abi::kEfault;
     std::memcpy(arguments, args, sizeof(arguments));
 
+    std::int64_t result = -linux_abi::kEnosys;
+    bool handled = true;
     switch (number) {
         // Memory.
         case linux_abi::kSysBrk:
@@ -543,7 +549,8 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysMunmap:
         case linux_abi::kSysMremap:
         case linux_abi::kSysMprotect:
-            return impl_->handle_memory(number, arguments);
+            result = impl_->handle_memory(number, arguments);
+            break;
 
         // Files and descriptors.
         case linux_abi::kSysOpenat:
@@ -570,7 +577,8 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysGetcwd:
         case linux_abi::kSysMemfdCreate:
         case linux_abi::kSysReadlinkat:
-            return impl_->handle_files(number, arguments);
+            result = impl_->handle_files(number, arguments);
+            break;
 
         // Filesystem metadata and lifecycle.
         case linux_abi::kSysFlock:
@@ -595,11 +603,13 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysFdatasync:
         case linux_abi::kSysUtimensat:
         case linux_abi::kSysUmask:
-            return impl_->handle_file_meta(number, arguments);
+            result = impl_->handle_file_meta(number, arguments);
+            break;
 
         // Descriptor controls.
         case linux_abi::kSysIoctl:
-            return impl_->handle_ioctl(arguments);
+            result = impl_->handle_ioctl(arguments);
+            break;
 
         // Sockets.
         case linux_abi::kSysSocket:
@@ -618,7 +628,8 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysSendmsg:
         case linux_abi::kSysRecvmsg:
         case linux_abi::kSysAccept4:
-            return impl_->handle_sockets(number, arguments);
+            result = impl_->handle_sockets(number, arguments);
+            break;
 
         // Polling and select.
         case linux_abi::kSysEpollCreate1:
@@ -626,9 +637,10 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysEpollPwait:
         case linux_abi::kSysPpoll:
         case linux_abi::kSysPselect6:
-            return impl_->handle_polling(number, arguments);
+            result = impl_->handle_polling(number, arguments);
+            break;
 
-        // Process, threads, time, futex and signals.
+        // Process, threads, time, futex and prctl.
         case linux_abi::kSysGetpid:
         case linux_abi::kSysGetppid:
         case linux_abi::kSysGettid:
@@ -645,16 +657,65 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysUname:
         case linux_abi::kSysPrctl:
         case linux_abi::kSysFutex:
+            result = impl_->handle_process(number, arguments);
+            break;
+
+        // Process identity, credentials, limits and usage accounting.
+        case linux_abi::kSysGetuid:
+        case linux_abi::kSysGeteuid:
+        case linux_abi::kSysGetgid:
+        case linux_abi::kSysGetegid:
+        case linux_abi::kSysGetresuid:
+        case linux_abi::kSysGetresgid:
+        case linux_abi::kSysSetuid:
+        case linux_abi::kSysSetgid:
+        case linux_abi::kSysSetreuid:
+        case linux_abi::kSysSetregid:
+        case linux_abi::kSysSetresuid:
+        case linux_abi::kSysSetresgid:
+        case linux_abi::kSysSetfsuid:
+        case linux_abi::kSysSetfsgid:
+        case linux_abi::kSysGetgroups:
+        case linux_abi::kSysSetgroups:
+        case linux_abi::kSysGetpgid:
+        case linux_abi::kSysSetpgid:
+        case linux_abi::kSysGetsid:
+        case linux_abi::kSysSetsid:
+        case linux_abi::kSysGetrlimit:
+        case linux_abi::kSysSetrlimit:
+        case linux_abi::kSysPrlimit64:
+        case linux_abi::kSysGetrusage:
+        case linux_abi::kSysTimes:
+        case linux_abi::kSysGetcpu:
+            result = impl_->handle_process_meta(number, arguments);
+            break;
+
+        // Signals and signal-driven waiting.
+        case linux_abi::kSysKill:
+        case linux_abi::kSysTkill:
+        case linux_abi::kSysTgkill:
+        case linux_abi::kSysSigaltstack:
         case linux_abi::kSysRtSigaction:
         case linux_abi::kSysRtSigprocmask:
-            return impl_->handle_process(number, arguments);
+        case linux_abi::kSysRtSigpending:
+        case linux_abi::kSysRtSigsuspend:
+        case linux_abi::kSysRtSigtimedwait:
+        case linux_abi::kSysRtSigqueueinfo:
+        case linux_abi::kSysRtTgsigqueueinfo:
+            result = impl_->handle_signal(number, arguments);
+            break;
 
-        default: {
-            std::lock_guard<std::mutex> lock(impl_->mutex);
-            ++impl_->unsupported[number];
-            return -linux_abi::kEnosys;
-        }
+        default:
+            handled = false;
+            break;
     }
+    if (!handled) {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        ++impl_->unsupported[number];
+        result = -linux_abi::kEnosys;
+    }
+    deliver_pending_signals(*impl_);
+    return result;
 }
 
 std::map<std::uint64_t, std::uint64_t> SyscallLayer::unsupported_syscalls() const {
@@ -677,6 +738,30 @@ std::size_t SyscallLayer::futex_waiter_count() const {
     std::size_t count = 0;
     for (const auto& entry : impl_->futex_buckets) count += entry.second.waiters.size();
     return count;
+}
+
+bool SyscallLayer::terminated() const {
+    if (!impl_) return false;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->terminated;
+}
+
+std::int32_t SyscallLayer::termination_signal() const {
+    if (!impl_) return 0;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->termination_signal;
+}
+
+bool SyscallLayer::stopped() const {
+    if (!impl_) return false;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->stopped;
+}
+
+std::int32_t SyscallLayer::stop_signal() const {
+    if (!impl_) return 0;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->stop_signal;
 }
 
 }  // namespace peakarium::syscall
