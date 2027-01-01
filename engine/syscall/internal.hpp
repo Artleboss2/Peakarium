@@ -10,12 +10,14 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <vector>
 
 namespace peakarium::syscall {
@@ -160,9 +162,40 @@ struct SyscallImpl {
     // Futex wait queues.
     std::map<FutexKey, FutexBucket> futex_buckets;
 
-    // Signal and thread state (v0: one guest thread per layer).
+    // Process credentials and limits (virtual, initialized from host IDs).
+    std::uint32_t uid = 0;
+    std::uint32_t euid = 0;
+    std::uint32_t suid = 0;
+    std::uint32_t fsuid = 0;
+    std::uint32_t gid = 0;
+    std::uint32_t egid = 0;
+    std::uint32_t sgid = 0;
+    std::uint32_t fsgid = 0;
+    std::vector<std::uint32_t> supplementary_groups;
+    std::int32_t pgid = 0;
+    std::int32_t sid = 0;
+    std::array<linux_abi::LinuxRlimit, linux_abi::kRlimitNlimits> rlimits{};
+    bool no_new_privs = false;
+    std::int32_t dumpable = 1;
+    std::int32_t pdeathsig = 0;
+
+    // Signal and thread state (v0: one guest thread per layer). Signal
+    // handlers are called directly on the owner thread at syscall returns;
+    // no guest rt_sigframe or register context is built.
+    std::thread::id owner_thread;
     std::array<linux_abi::LinuxSigaction, linux_abi::kNsig + 1> sigactions{};
     std::uint64_t sigmask = 0;
+    std::uint64_t sigpending = 0;
+    // Standard signals keep at most one queued siginfo; realtime signals
+    // (32..64) keep a FIFO queue with per-record payloads. The pending bit is
+    // set while the queue is non-empty.
+    std::array<std::deque<linux_abi::LinuxSiginfo>, linux_abi::kNsig + 1> pending_info;
+    std::condition_variable signal_cv;
+    linux_abi::LinuxStack altstack{0, linux_abi::kSsDisable, 0, 0};
+    bool terminated = false;
+    std::int32_t termination_signal = 0;
+    bool stopped = false;
+    std::int32_t stop_signal = 0;
     char thread_name[16] = "peakarium";
     std::uint64_t clear_child_tid = 0;
     std::uint64_t robust_list_head = 0;
@@ -177,6 +210,8 @@ struct SyscallImpl {
     std::int64_t handle_file_meta(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_ioctl(const std::uint64_t* args);
     std::int64_t handle_process(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_process_meta(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_signal(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_sockets(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_polling(std::uint64_t number, const std::uint64_t* args);
 };
@@ -219,6 +254,11 @@ void append_synthetic_entries(std::vector<DirEntry>& entries,
 void fill_linux_stat_from_host(const struct stat& host, linux_abi::LinuxStat& out);
 void fill_synthetic_stat(const std::string& virtual_path, bool is_dir,
                          linux_abi::LinuxStat& out);
+// Initializes credentials, process group/session IDs and resource limits from
+// the host process. Called once by the SyscallLayer constructor.
+void initialize_process_state(Impl& impl);
+// Delivers pending unblocked signals to the guest handler on the owner thread.
+void deliver_pending_signals(Impl& impl);
 // Shared path lookup wrappers for the file-metadata syscall group.
 std::int64_t resolve_guest_path(Impl& impl, int dirfd, const std::string& raw,
                                 bool allow_final_symlink, ResolvedPath& out);
