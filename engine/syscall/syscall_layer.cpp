@@ -572,6 +572,31 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysReadlinkat:
             return impl_->handle_files(number, arguments);
 
+        // Filesystem metadata and lifecycle.
+        case linux_abi::kSysFlock:
+        case linux_abi::kSysMknodat:
+        case linux_abi::kSysSymlinkat:
+        case linux_abi::kSysLinkat:
+        case linux_abi::kSysStatfs:
+        case linux_abi::kSysFstatfs:
+        case linux_abi::kSysTruncate:
+        case linux_abi::kSysFtruncate:
+        case linux_abi::kSysFallocate:
+        case linux_abi::kSysChdir:
+        case linux_abi::kSysFchdir:
+        case linux_abi::kSysFchmod:
+        case linux_abi::kSysFchmodat:
+        case linux_abi::kSysFchmodat2:
+        case linux_abi::kSysFchown:
+        case linux_abi::kSysFchownat:
+        case linux_abi::kSysPipe2:
+        case linux_abi::kSysSync:
+        case linux_abi::kSysFsync:
+        case linux_abi::kSysFdatasync:
+        case linux_abi::kSysUtimensat:
+        case linux_abi::kSysUmask:
+            return impl_->handle_file_meta(number, arguments);
+
         // Descriptor controls.
         case linux_abi::kSysIoctl:
             return impl_->handle_ioctl(arguments);
