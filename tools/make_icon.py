@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Draw the Peakarium app icon (1024x1024 PNG, standard library only).
 
-Flat geometric design, no gradients: a tall dominant summit with a large
-snow cap and a summit beacon, and a separate lower ridge with a clear gap.
+Full-bleed teal-to-blue gradient with the dark two-peak mountain glyph used
+by the in-app brand badge in HomeView.swift.
 
 Usage: python3 tools/make_icon.py
 Writes Support/AppIcon.png.
@@ -19,13 +19,11 @@ from pathlib import Path
 SIZE = 1024
 SUPERSAMPLE = 3
 
-# Flat palette.
-BACKGROUND = bytes((7, 24, 22))          # deep obsidian green
-MAIN_LIGHT = bytes((43, 219, 188))       # icy teal, lit face
-MAIN_SHADE = bytes((16, 164, 146))       # deeper teal, shaded face
-RIDGE = bytes((13, 126, 112))            # separate lower ridge
-SNOW = bytes((247, 255, 252))            # near-white snow cap
-BEACON = bytes((255, 200, 87))           # warm summit beacon
+# Same colours as the in-app brand badge: gradient from #2BE6A8 to #1F99ED
+# and the dark glyph #05120F (rounded to 8-bit channels).
+TOP_LEFT = (0x2B, 0xE6, 0xA8)
+BOTTOM_RIGHT = (0x1F, 0x99, 0xED)
+GLYPH = bytes((0x05, 0x12, 0x0F))
 
 
 def fill_polygon(buffer: bytearray, width: int, height: int,
@@ -53,61 +51,43 @@ def fill_polygon(buffer: bytearray, width: int, height: int,
             buffer[start:start + (right - left + 1) * 3] = color * (right - left + 1)
 
 
-def star(cx: float, cy: float, outer: float, inner: float) -> list[tuple[float, float]]:
-    """Four-point summit beacon."""
-    points: list[tuple[float, float]] = []
-    for index in range(8):
-        radius = outer if index % 2 == 0 else inner
-        angle = -math.pi / 2 + index * math.pi / 4
-        points.append((cx + math.cos(angle) * radius, cy + math.sin(angle) * radius))
-    return points
-
-
-def edge_x(apex: tuple[float, float], base: tuple[float, float], y: float) -> float:
-    """Return the X coordinate on the edge apex-base at height y."""
-    return apex[0] + (y - apex[1]) * (base[0] - apex[0]) / (base[1] - apex[1])
+def gradient_canvas(width: int, height: int) -> bytearray:
+    """Diagonal top-left to bottom-right linear gradient, flat RGB bytes."""
+    r0, g0, b0 = TOP_LEFT
+    r1, g1, b1 = BOTTOM_RIGHT
+    dr, dg, db = r1 - r0, g1 - g0, b1 - b0
+    inv = 1.0 / (2 * (width - 1))
+    canvas = bytearray(width * height * 3)
+    pos = 0
+    for y in range(height):
+        ty = y * inv
+        for x in range(width):
+            t = ty + x * inv
+            canvas[pos] = int(r0 + dr * t + 0.5)
+            canvas[pos + 1] = int(g0 + dg * t + 0.5)
+            canvas[pos + 2] = int(b0 + db * t + 0.5)
+            pos += 3
+    return canvas
 
 
 def render() -> bytearray:
     width = height = SIZE * SUPERSAMPLE
-    canvas = bytearray(BACKGROUND * (width * height))
+    canvas = gradient_canvas(width, height)
 
-    # Main summit geometry; the seam splits the lit and shaded faces.
-    main_apex = (0.460, 0.145)
-    main_seam_base = (0.470, 0.865)
-    main_left_base = (0.100, 0.865)
-    main_right_base = (0.630, 0.865)
-
-    # Separate lower ridge: no overlap with the main mountain.
-    ridge_peak = (0.745, 0.405)
-    ridge_left_base = (0.655, 0.865)
-    ridge_right_base = (0.915, 0.865)
-
-    fill_polygon(canvas, width, height,
-                 [ridge_peak, ridge_right_base, ridge_left_base], RIDGE)
-    fill_polygon(canvas, width, height,
-                 [main_apex, main_seam_base, main_left_base], MAIN_LIGHT)
-    fill_polygon(canvas, width, height,
-                 [main_apex, main_right_base, main_seam_base], MAIN_SHADE)
-
-    # Snow cap: corners sit on the main slopes, and the zigzag stays inside.
-    cap_y = 0.352
-    cap_left = (edge_x(main_apex, main_left_base, cap_y), cap_y)
-    cap_right = (edge_x(main_apex, main_right_base, cap_y), cap_y)
-    snow = [
-        main_apex,
-        cap_right,
-        (0.488, 0.324),
-        (0.464, 0.374),
-        (0.438, 0.322),
-        (0.411, 0.362),
-        (0.385, 0.318),
-        cap_left,
+    # Two overlapping peaks, matching the mountain.2.fill badge in HomeView:
+    # a tall left summit and a lower right ridge with the same baseline.
+    main_peak = [
+        (0.420, 0.235),
+        (0.645, 0.785),
+        (0.115, 0.785),
     ]
-    fill_polygon(canvas, width, height, snow, SNOW)
-
-    # Summit beacon above the apex, with a clear gap.
-    fill_polygon(canvas, width, height, star(0.460, 0.085, 0.027, 0.008), BEACON)
+    right_ridge = [
+        (0.675, 0.430),
+        (0.885, 0.785),
+        (0.500, 0.785),
+    ]
+    fill_polygon(canvas, width, height, main_peak, GLYPH)
+    fill_polygon(canvas, width, height, right_ridge, GLYPH)
 
     # Box-filter downsample to 1024x1024 for clean edges.
     output = bytearray(SIZE * SIZE * 3)
