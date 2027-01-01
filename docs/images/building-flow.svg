@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="580" viewBox="0 0 1200 580" role="img" aria-labelledby="title desc">
   <title id="title">Building and installing on the Mac</title>
-  <desc id="desc">Five steps: prepare the Mac and iPhone 11, clone and run checks, build the shell with xtool, stage the signing gate IPA, and check the dlopen line on the iPhone 11.</desc>
+  <desc id="desc">Five steps: prepare the Mac and iPhone 11, clone and run checks for the CLI, converter and engine cores, build the shell with xtool, stage the signing gate IPA, and check the dlopen line on the iPhone 11.</desc>
   <rect width="1200" height="580" fill="#FFFFFF"/>
   <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
 
-    <text x="48" y="55" font-size="30" font-weight="700" letter-spacing="-0.3">Building and installing — Mac to iPhone 11</text>
-    <text x="48" y="84" font-size="14" fill="#555555">What exists today: the shell IPA (milestone 0) plus the milestone 1 signing gate harness.</text>
+    <text x="48" y="55" font-size="27" font-weight="700" letter-spacing="-0.3">Building and installing — Mac to iPhone 11</text>
+    <text x="48" y="84" font-size="14" fill="#555555">What exists today: shell IPA, converter v0, build CLI + desk, signing gate harness, and loader/syscall v0 cores.</text>
 
     <!-- Legend -->
     <rect x="740" y="42" width="13" height="13" fill="#FFFFFF" stroke="#0B0B0B" stroke-width="1.5"/>
@@ -39,6 +39,7 @@
     <text x="288" y="268" font-size="10.4" fill="#555555">Inspect an APK</text>
     <text x="288" y="292" font-size="10.4" fill="#555555">Run Swift tests (Mac)</text>
     <text x="288" y="316" font-size="10.4" fill="#555555">Run converter tests</text>
+    <text x="288" y="340" font-size="10.4" fill="#555555">Run loader/syscall tests</text>
     <text x="288" y="454" font-size="9.4" fill="#666666">Exact commands: docs/building.md</text>
 
     <!-- Step 3 -->
