@@ -1137,6 +1137,271 @@ void test_memfd_dup_fcntl_iovec() {
     f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dupfd)});
 }
 
+void test_ioctl() {
+    Fixture f;
+    write_host_file(f.temp.data / "ioctl.txt", "0123456789");
+    const char* file_path = "/data/data/com.example.probe/ioctl.txt";
+    const std::int64_t fd = open_at(f, abi::kAtFdcwd, file_path, abi::kORdonly);
+    CHECK(fd >= 3);
+    auto ioctl_call = [&](int target, std::uint64_t request, std::uint64_t argument) {
+        return f.invoke(abi::kSysIoctl,
+                        {static_cast<std::uint64_t>(static_cast<std::int64_t>(target)),
+                         request, argument});
+    };
+    auto flags_of = [&](int target) {
+        return f.invoke(abi::kSysFcntl,
+                        {static_cast<std::uint64_t>(target), abi::kFGetfl, 0});
+    };
+    auto cloexec_of = [&](int target) {
+        return f.invoke(abi::kSysFcntl,
+                        {static_cast<std::uint64_t>(target), abi::kFGetfd, 0});
+    };
+
+    // FIONREAD on a regular file reports size - offset as a signed 32-bit int;
+    // positions past the end reproduce Linux's negative count.
+    std::int32_t count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 10);
+    char first[4] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(fd), ptr_of(first), 3}),
+             3);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 7);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(fd), 20, 0}), 20);
+    count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, -10);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionread, 0), -abi::kEfault);
+
+    // FIONBIO drives the shared O_NONBLOCK flag and validates its pointer.
+    std::int32_t on = 1;
+    std::int32_t off = 0;
+    CHECK_EQ(flags_of(static_cast<int>(fd)) & abi::kONonblock, 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(fd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionbio, 0), -abi::kEfault);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(flags_of(static_cast<int>(fd)) & abi::kONonblock, 0);
+    // A negative int is still nonzero, and high request bits are ignored.
+    std::int32_t negative = -1;
+    CHECK_EQ(ioctl_call(static_cast<int>(fd),
+                        0x100000000ULL | abi::kIoctlFionbio, ptr_of(&negative)),
+             0);
+    CHECK((flags_of(static_cast<int>(fd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+
+    // FIONBIO on a dup changes the shared open file description.
+    const std::int64_t dupfd = f.invoke(abi::kSysDup, {static_cast<std::uint64_t>(fd)});
+    CHECK(dupfd >= 3);
+    CHECK_EQ(ioctl_call(static_cast<int>(dupfd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(fd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(dupfd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(flags_of(static_cast<int>(fd)) & abi::kONonblock, 0);
+
+    // FIOCLEX/FIONCLEX change FD_CLOEXEC on one descriptor, ignore the
+    // argument, and do not touch a dup.
+    CHECK_EQ(cloexec_of(static_cast<int>(fd)), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFioclex, 0), 0);
+    CHECK_EQ(cloexec_of(static_cast<int>(fd)), abi::kFdCloexec);
+    CHECK_EQ(ioctl_call(static_cast<int>(dupfd), abi::kIoctlFioclex, 0), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), abi::kIoctlFionclex, 0), 0);
+    CHECK_EQ(cloexec_of(static_cast<int>(fd)), 0);
+    CHECK_EQ(cloexec_of(static_cast<int>(dupfd)), abi::kFdCloexec);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dupfd)});
+
+    // Memfd follows the regular-file size - offset rule.
+    const std::int64_t memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("ioctl"), 0});
+    CHECK(memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(memfd), ptr_of("abcdef"), 6}),
+             6);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(memfd), 2, 0}), 2);
+    count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 4);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {static_cast<std::uint64_t>(memfd), 20, 0}), 20);
+    count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, -14);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFionread, 0), -abi::kEfault);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(memfd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), abi::kIoctlFioclex, 0), 0);
+    CHECK_EQ(cloexec_of(static_cast<int>(memfd)), abi::kFdCloexec);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), 0xdeadbeef, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(memfd), 0, 0), -abi::kEnotty);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(memfd)});
+
+    // Directory: no read-ahead count, flag requests still work.
+    const std::int64_t dirfd = open_at(f, abi::kAtFdcwd,
+                                       "/data/data/com.example.probe",
+                                       abi::kORdonly | abi::kODirectory);
+    CHECK(dirfd >= 3);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), abi::kIoctlFionread, ptr_of(&count)),
+             -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), abi::kIoctlFionread, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(dirfd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), 0xdeadbeef, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(dirfd), 0, 0), -abi::kEnotty);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(dirfd)});
+
+    // Epoll: FIONREAD is EINVAL (before pointer checks), FIONBIO applies.
+    const std::int64_t epfd = f.invoke(abi::kSysEpollCreate1, {0});
+    CHECK(epfd >= 3);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFionread, ptr_of(&count)),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFionread, 0), -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFionbio, 0), -abi::kEfault);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(epfd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), abi::kIoctlFioclex, 0), 0);
+    CHECK_EQ(cloexec_of(static_cast<int>(epfd)), abi::kFdCloexec);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), 0xdeadbeef, 0), -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(epfd), 0, 0), -abi::kEinval);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(epfd)});
+
+    // Devices follow Linux probe results for FIONREAD.
+    const std::int64_t nullfd = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdwr);
+    CHECK(nullfd >= 3);
+    count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), abi::kIoctlFionread, ptr_of(&count)),
+             -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), abi::kIoctlFionread, 0), -abi::kEnotty);
+    CHECK_EQ(count, -7);  // the output is not written on error
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(static_cast<int>(nullfd)) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), 0xdeadbeef, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(nullfd), 0, 0), -abi::kEnotty);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(nullfd)});
+    const std::int64_t urandomfd =
+        open_at(f, abi::kAtFdcwd, "/dev/urandom", abi::kORdonly);
+    CHECK(urandomfd >= 3);
+    CHECK_EQ(ioctl_call(static_cast<int>(urandomfd), abi::kIoctlFionread,
+                        ptr_of(&count)),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(urandomfd), abi::kIoctlFionread, 0),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(urandomfd), 0xdeadbeef, 0),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(urandomfd), 0, 0), -abi::kEinval);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(urandomfd)});
+    const std::int64_t randomfd =
+        open_at(f, abi::kAtFdcwd, "/dev/random", abi::kORdonly);
+    CHECK(randomfd >= 3);
+    count = -7;
+    CHECK_EQ(ioctl_call(static_cast<int>(randomfd), abi::kIoctlFionread,
+                        ptr_of(&count)),
+             -abi::kEinval);
+    CHECK_EQ(count, -7);
+    CHECK_EQ(ioctl_call(static_cast<int>(randomfd), abi::kIoctlFionread, 0),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(randomfd), 0xdeadbeef, 0),
+             -abi::kEinval);
+    CHECK_EQ(ioctl_call(static_cast<int>(randomfd), 0, 0), -abi::kEinval);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(randomfd)});
+
+    // Socket read-ahead uses the host socket's FIONREAD.
+    int pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(pair)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysWrite,
+                      {static_cast<std::uint64_t>(pair[0]), ptr_of("hello"), 5}),
+             5);
+    count = -7;
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 5);
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionread, 0), -abi::kEfault);
+    count = -7;
+    CHECK_EQ(ioctl_call(pair[0], abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 0);
+    char two[2] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(two), 2}),
+             2);
+    count = -7;
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 3);
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionbio, ptr_of(&on)), 0);
+    CHECK((flags_of(pair[1]) & abi::kONonblock) != 0);
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionbio, 0), -abi::kEfault);
+    char rest[4] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(rest), 3}),
+             3);
+    CHECK(std::memcmp(rest, "llo", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysRead,
+                      {static_cast<std::uint64_t>(pair[1]), ptr_of(rest), 1}),
+             -abi::kEagain);
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFionbio, ptr_of(&off)), 0);
+    CHECK_EQ(flags_of(pair[1]) & abi::kONonblock, 0);
+    CHECK_EQ(ioctl_call(pair[1], abi::kIoctlFioclex, 99), 0);
+    CHECK_EQ(cloexec_of(pair[1]), abi::kFdCloexec);
+    CHECK_EQ(ioctl_call(pair[1], 0xdeadbeef, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(pair[1], 0, 0), -abi::kEnotty);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[0])});
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(pair[1])});
+
+    // A queued UDP datagram reports its size through the host socket ioctl.
+    auto make_v4 = [](std::uint16_t port, unsigned char a, unsigned char b,
+                      unsigned char c, unsigned char d) {
+        std::array<unsigned char, 16> out{};
+        out[0] = 2;
+        out[1] = 0;
+        out[2] = static_cast<unsigned char>(port >> 8);
+        out[3] = static_cast<unsigned char>(port & 0xff);
+        out[4] = a;
+        out[5] = b;
+        out[6] = c;
+        out[7] = d;
+        return out;
+    };
+    auto make_udp = [&]() {
+        return static_cast<int>(f.invoke(
+            abi::kSysSocket,
+            {abi::kAfInet, abi::kSockDgram, 0}));
+    };
+    const int udp_rx = make_udp();
+    CHECK(udp_rx >= 3);
+    auto udp_address = make_v4(0, 127, 0, 0, 1);
+    CHECK_EQ(f.invoke(abi::kSysBind,
+                      {static_cast<std::uint64_t>(udp_rx), ptr_of(udp_address.data()),
+                       udp_address.size()}),
+             0);
+    std::uint32_t address_length = static_cast<std::uint32_t>(udp_address.size());
+    CHECK_EQ(f.invoke(abi::kSysGetsockname,
+                      {static_cast<std::uint64_t>(udp_rx), ptr_of(udp_address.data()),
+                       ptr_of(&address_length)}),
+             0);
+    const int udp_tx = make_udp();
+    CHECK(udp_tx >= 3);
+    CHECK_EQ(f.invoke(abi::kSysSendto,
+                      {static_cast<std::uint64_t>(udp_tx), ptr_of("abcdefgh"), 8, 0,
+                       ptr_of(udp_address.data()), udp_address.size()}),
+             8);
+    count = -7;
+    CHECK_EQ(ioctl_call(udp_rx, abi::kIoctlFionread, ptr_of(&count)), 0);
+    CHECK_EQ(count, 8);
+    CHECK_EQ(ioctl_call(udp_rx, 0xdeadbeef, 0), -abi::kEnotty);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(udp_tx)});
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(udp_rx)});
+
+    // Unknown requests are ENOTTY; bad descriptors win over all other checks.
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), 0xdeadbeef, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(static_cast<int>(fd), 0, 0), -abi::kEnotty);
+    CHECK_EQ(ioctl_call(9999, abi::kIoctlFioclex, 0), -abi::kEbadf);
+    CHECK_EQ(ioctl_call(9999, abi::kIoctlFionread, 0), -abi::kEbadf);
+    CHECK_EQ(ioctl_call(9999, abi::kIoctlFionbio, 0), -abi::kEbadf);
+    CHECK_EQ(ioctl_call(9999, 0xdeadbeef, 0), -abi::kEbadf);
+    f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)});
+}
+
 void test_time_random_process() {
     Fixture f;
     const std::int64_t pid = f.invoke(abi::kSysGetpid, {});
@@ -2358,20 +2623,18 @@ void test_epoll() {
 
 void test_unsupported() {
     Fixture f;
-    CHECK_EQ(f.invoke(29, {}), -abi::kEnosys);  // ioctl
-    CHECK_EQ(f.invoke(29, {}), -abi::kEnosys);
     CHECK_EQ(f.invoke(133, {}), -abi::kEnosys);  // rt_sigsuspend
     CHECK_EQ(f.invoke(136, {}), -abi::kEnosys);  // rt_sigpending
     CHECK_EQ(f.invoke(139, {}), -abi::kEnosys);  // rt_sigreturn
-    CHECK_EQ(f.layer->unsupported_total(), 5);
+    CHECK_EQ(f.layer->unsupported_total(), 3);
     const auto counts = f.layer->unsupported_syscalls();
-    CHECK_EQ(counts.at(29), 2);
+    CHECK(counts.find(29) == counts.end());  // ioctl is implemented
     CHECK_EQ(counts.at(133), 1);
     CHECK_EQ(counts.at(136), 1);
     CHECK_EQ(counts.at(139), 1);
     std::uint64_t args[6] = {0};
     CHECK_EQ(f.layer->handle(abi::kSysGetpid, args), ::getpid());
-    CHECK_EQ(f.layer->unsupported_total(), 5);
+    CHECK_EQ(f.layer->unsupported_total(), 3);
     CHECK_EQ(f.invoke(96, {0}), ::getpid());  // no new unsupported entry
 }
 
@@ -2979,6 +3242,7 @@ int main() {
     test_create_stat_dirs();
     test_readlinkat();
     test_memfd_dup_fcntl_iovec();
+    test_ioctl();
     test_time_random_process();
     test_futex();
     test_signals();
