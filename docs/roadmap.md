@@ -55,13 +55,15 @@ packages an unsigned IPA against a prebuilt xtool app bundle; the loader v0
 core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
 (`engine/syscall`, C++20, tests) cover container parsing, symbol/version
 linking, AArch64 relocations, anonymous memory, virtual files, futexes,
-clocks and minimal signal state, sockets v0 (IPv4/IPv6 stream and
+clocks, process identity/credentials/limits and signals v0, sockets v0 (IPv4/IPv6 stream and
 datagram sockets, AF_UNIX socketpair, sendmsg/recvmsg without ancillary
 data), descriptor ioctl v0 (FIOCLEX/FIONCLEX, FIONBIO, FIONREAD),
 filesystem lifecycle and metadata v0 (pipe2, mknodat/symlinkat/linkat,
 chdir/fchdir, statfs/fstatfs, truncate/ftruncate/fallocate, mode/owner/time
-metadata, flock, sync/fsync/fdatasync, umask), and ppoll/pselect6/epoll v0
-polling.
+metadata, flock, sync/fsync/fdatasync, umask), ppoll/pselect6/epoll v0
+polling, process identity/credentials/groups/resource limits/rusage/times v0,
+and signals v0 (actions, masks, pending set, kill/tkill/tgkill/sigqueueinfo,
+synchronous handler delivery, sigsuspend/sigtimedwait, sigaltstack metadata).
 `peakarium build` also resolves the
 application label from `resources.arsc`, and a local `peakarium desk` page
 provides an APK upload button that runs the same one-shot build on the
@@ -93,8 +95,12 @@ Work:
    non-blocking mode and read-ahead counts; filesystem lifecycle and metadata
    v0 covers pipes, nodes/links, working directory, statfs, truncation and
    allocation, mode/owner/time changes, flock, sync and umask; ppoll, pselect6
-   and epoll v0 cover polling; real signal delivery and the iOS integration
-   remain open).
+   and epoll v0 cover polling; process identity/credentials/limits and
+   signals v0 cover credentials, groups, rlimits/rusage/times, signal actions,
+   masks, pending delivery with synchronous handlers and sigsuspend/
+   sigtimedwait; the iOS integration and full signal semantics (guest
+   sigframes/rt_sigreturn, real alternate stack switching, async interruption
+   of blocking waits) remain open).
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
