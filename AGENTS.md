@@ -43,6 +43,9 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 - `engine/syscall`: portable C++20 Linux AArch64 syscall layer v0 (memory,
   files, filesystem metadata, sockets, ioctl, polling, process identity/limits,
   signals, tests).
+- `engine/guest`: portable C++20 Guest System v0 core (host-backed libc/libm
+  subset, liblog, assets, EGL/GLES2 subset, AAudio and OpenSL ES fronts wired
+  to the loader and syscall layer; not Bionic, not the iOS host backends).
 
 ## Checks
 
@@ -50,6 +53,7 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 - `make -C tools/converter test`
 - `make -C engine/loader test`
 - `make -C engine/syscall test`
+- `make -C engine/guest test`
 - On a Mac with Xcode and xtool: `xtool dev build --ipa --configuration release`
 - `swift test` on macOS for `PeakariumCore`.
 
