@@ -214,6 +214,31 @@ constexpr std::int16_t kPollWrb = 0x0200;
 constexpr std::int16_t kPollMsg = 0x0400;
 constexpr std::int16_t kPollRdhup = 0x2000;
 
+// epoll(7) control operations, create flags and event bits.
+constexpr std::int32_t kEpollCtlAdd = 1;
+constexpr std::int32_t kEpollCtlDel = 2;
+constexpr std::int32_t kEpollCtlMod = 3;
+constexpr std::uint32_t kEpollCloexec = 0x80000;
+constexpr std::uint32_t kEpollIn = 0x001;
+constexpr std::uint32_t kEpollPri = 0x002;
+constexpr std::uint32_t kEpollOut = 0x004;
+constexpr std::uint32_t kEpollErr = 0x008;
+constexpr std::uint32_t kEpollHup = 0x010;
+constexpr std::uint32_t kEpollRdnorm = 0x040;
+constexpr std::uint32_t kEpollRdb = 0x080;
+constexpr std::uint32_t kEpollWrnorm = 0x100;
+constexpr std::uint32_t kEpollWrb = 0x200;
+constexpr std::uint32_t kEpollRdhup = 0x2000;
+constexpr std::uint32_t kEpollExclusive = 0x10000000;
+constexpr std::uint32_t kEpollWakeup = 0x20000000;
+constexpr std::uint32_t kEpollOneshot = 0x40000000;
+constexpr std::uint32_t kEpollEt = 0x80000000;
+constexpr std::uint32_t kEpollSupportedEvents =
+    kEpollIn | kEpollPri | kEpollOut | kEpollErr | kEpollHup | kEpollRdnorm |
+    kEpollRdb | kEpollWrnorm | kEpollWrb | kEpollRdhup | kEpollOneshot |
+    kEpollEt;
+constexpr std::uint32_t kMaxEpollEvents = 1U << 20;
+
 // openat / fcntl flags.
 constexpr std::int32_t kAtFdcwd = -100;
 constexpr std::uint64_t kAtSymlinkNofollow = 0x100;
@@ -367,6 +392,14 @@ struct LinuxPollfd {
 static_assert(sizeof(LinuxPollfd) == 8);
 static_assert(offsetof(LinuxPollfd, events) == 4);
 static_assert(offsetof(LinuxPollfd, revents) == 6);
+
+// AArch64 Linux struct epoll_event is packed: 4-byte events then 8-byte data.
+struct __attribute__((packed)) LinuxEpollEvent {
+    std::uint32_t events;
+    std::uint64_t data;
+};
+static_assert(sizeof(LinuxEpollEvent) == 12);
+static_assert(offsetof(LinuxEpollEvent, data) == 4);
 
 // AArch64 Linux struct msghdr (user_msghdr), 56 bytes.
 struct LinuxMsghdr {
