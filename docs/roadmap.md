@@ -34,43 +34,48 @@ Android breadth. A self-built "Peakarium Probe" (NDK, arm64, no Java logic)
 draws a rotating colored triangle with OpenGL ES 2, plays a short tone, logs
 one line, and reacts to touch.
 
-Status: started. Converter v0 exists in `tools/converter` (C++20, `make`,
-tests). It reads an AArch64 `ET_DYN` shared object, finds function ranges in
-`.eh_frame` and the symbol tables, rewrites every `mrs`/`msr TPIDR_EL0`, moves
-between `TPIDR_EL0` and `x18`, `svc #0` and baseline A64 `x18` general-register
-use (small, big, conditional and PC-relative islands) into per-site islands
-in a separate RX segment, refuses text relocations, malformed metadata,
-unsupported `svc` immediates, missing function ranges, `x18` uses in branch,
+Status: started. Build-time tools and runtime cores v0 exist on main; the
+iPhone signing gate check is still open.
+
+Converter v0 exists in `tools/converter` (C++20, `make`, tests). It reads an
+AArch64 `ET_DYN` shared object, finds function ranges in `.eh_frame` and the
+symbol tables, rewrites every `mrs`/`msr TPIDR_EL0`, moves between
+`TPIDR_EL0` and `x18`, `svc #0` and baseline A64 `x18` general-register use
+(small, big, conditional and PC-relative islands) into per-site islands in a
+separate RX segment, refuses text relocations, malformed metadata, unsupported
+`svc` immediates, missing function ranges, `x18` uses in branch,
 multi-register and unsupported thread-pointer instructions, and SVE/SME
 instructions (not supported on the A13) with all reasons at once, and writes
 the Mach-O dylib container v0 (`docs/container-format.md`). It is tested on
-this machine, including two real clang/ld.lld fixtures and a real `x18` fixture;
-it has not been loaded on the iPhone yet. The signing gate harness exists
-(`peakarium signing-gate` stages a test IPA with a converted container in
-`Frameworks/`, and the shell reports the `dlopen` result on screen); the Mac
-build, Sideloadly signing and iPhone 11 run are still to be done. New on the
-build machine: `peakarium build <apk>` inspects, plans, converts every
-arm64-v8a library, stages `Frameworks/` + `Payload/` + `peakarium.json` and
-packages an unsigned IPA against a prebuilt xtool app bundle; the loader v0
-core (`engine/loader`, C++20, tests) and the Linux syscall layer v0 core
-(`engine/syscall`, C++20, tests) cover container parsing, symbol/version
-linking, AArch64 relocations, anonymous memory, virtual files, futexes,
-clocks, process identity/credentials/limits and signals v0, sockets v0 (IPv4/IPv6 stream and
-datagram sockets, AF_UNIX socketpair, sendmsg/recvmsg without ancillary
-data), descriptor ioctl v0 (FIOCLEX/FIONCLEX, FIONBIO, FIONREAD),
-filesystem lifecycle and metadata v0 (pipe2, mknodat/symlinkat/linkat,
-chdir/fchdir, statfs/fstatfs, truncate/ftruncate/fallocate, mode/owner/time
-metadata, flock, sync/fsync/fdatasync, umask), ppoll/pselect6/epoll v0
-polling, process identity/credentials/groups/resource limits/rusage/times v0,
-and signals v0 (actions, masks, pending set, kill/tkill/tgkill/sigqueueinfo,
-synchronous handler delivery, sigsuspend/sigtimedwait, sigaltstack metadata).
-`peakarium build` also resolves the
-application label from `resources.arsc`, and a local `peakarium desk` page
-provides an APK upload button that runs the same one-shot build on the
-computer. Still missing: the completed signing gate
+this machine, including two real clang/ld.lld fixtures and a real `x18`
+fixture; it has not been loaded on the iPhone yet.
+
+`peakarium build <apk>` resolves the application label from `resources.arsc`,
+inspects, plans, converts every arm64-v8a library, stages `Frameworks/` +
+`Payload/` + `peakarium.json` and packages an unsigned IPA against a prebuilt
+xtool app bundle. `peakarium desk` serves the same one-shot build from a local
+loopback upload page. `peakarium signing-gate` stages a test IPA with a
+converted container in `Frameworks/`, and the shell reports the `dlopen`
+result on screen; the Mac build, Sideloadly signing and iPhone 11 run are
+still to be done.
+
+The portable loader v0 core (`engine/loader`) and Linux syscall layer v0 core
+(`engine/syscall`) are C++20 with tests on the build machine, not yet wired
+into the xtool app or run on the iPhone. Loader v0 parses container metadata,
+guest ELF tables, symbol versions and data relocations including APS2 packed
+relocations. Syscall v0 covers anonymous memory, virtual files and
+descriptors, filesystem lifecycle and metadata, sockets (IPv4/IPv6 and AF_UNIX
+socketpair, sendmsg/recvmsg without ancillary data), descriptor ioctl
+(FIOCLEX/FIONCLEX, FIONBIO, FIONREAD), ppoll/pselect6/epoll polling, futexes,
+clocks, process identity/credentials/groups/resource limits, rusage, times and
+getcpu, `prctl` state, and signals v0 (actions, masks, queued pending records
+with realtime FIFO and payloads, kill/tkill/tgkill/sigqueueinfo,
+sigsuspend/sigtimedwait, sigaltstack metadata, synchronous handler delivery,
+terminated/stopped state). Documented open areas: the completed signing gate
 check, iOS integration of the loader and syscall cores (dyld mapping, TSD
 slot 6, syscall helper, runtime start), guest system v0, and the probe app
-pipeline.
+pipeline. The feature inventory and documented v0 limits are in
+`docs/architecture.md`.
 
 Work:
 
@@ -88,19 +93,12 @@ Work:
    `dlopen` result; `docs/building.md` has the Mac steps. This check is still
    open until it runs on the iPhone 11.
 3. Loader v0 and syscall layer v0: memory, files, threads, futex, clocks,
-   signals enough for the probe and Bionic.    Host-tested v0 cores exist in
-   `engine/loader` and `engine/syscall` (the socket v0 core covers IPv4/IPv6
-   stream and datagram sockets, AF_UNIX socketpair, and sendmsg/recvmsg iovecs
-   without ancillary data; descriptor ioctl v0 covers close-on-exec,
-   non-blocking mode and read-ahead counts; filesystem lifecycle and metadata
-   v0 covers pipes, nodes/links, working directory, statfs, truncation and
-   allocation, mode/owner/time changes, flock, sync and umask; ppoll, pselect6
-   and epoll v0 cover polling; process identity/credentials/limits and
-   signals v0 cover credentials, groups, rlimits/rusage/times, signal actions,
-   masks, pending delivery with synchronous handlers and sigsuspend/
-   sigtimedwait; the iOS integration and full signal semantics (guest
-   sigframes/rt_sigreturn, real alternate stack switching, async interruption
-   of blocking waits) remain open).
+   signals enough for the probe and Bionic. Host-tested v0 cores exist in
+   `engine/loader` and `engine/syscall`; the syscall v0 inventory and its
+   documented limits are in `docs/architecture.md`. Remaining: iOS integration
+   and full signal semantics (guest sigframes/rt_sigreturn, real alternate
+   stack switching, asynchronous interruption of blocking waits), plus
+   enforcing resource limits beyond `RLIMIT_NOFILE`.
 4. Guest system v0: Bionic prebuilt; `liblog`, `libandroid`, EGL/GLES fronts;
    ANGLE built for iOS with Metal; `CAMetalLayer` host view; AAudio/OpenSL
    stub for the tone.
