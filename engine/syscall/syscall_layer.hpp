@@ -78,9 +78,28 @@ struct SyscallConfig {
 ///   fd_sets and returns -EBADF for a descriptor not in the table. Both use
 ///   millisecond timeout rounding and validate a non-null signal mask argument
 ///   (8-byte sigset) but do not apply it because signal delivery is not
-///   implemented; POLLRDHUP is mapped only where the host defines it; AF_UNIX
-///   pathname bind/connect and AF_UNIX sendto/sendmsg destinations return
-///   -ENOSYS directly; recvmsg still reports AF_UNIX source addresses;
+///   implemented; POLLRDHUP is mapped only where the host defines it. epoll
+///   v0 provides epoll_create1/epoll_ctl/epoll_pwait: create accepts only
+///   EPOLL_CLOEXEC and returns an anon_inode descriptor (fstat mode 0600,
+///   readlink "anon_inode:[eventpoll]", read/write -EINVAL, lseek 0, mmap
+///   -ENODEV); epoll_ctl supports ADD/MOD/DEL over sockets and pollable host
+///   descriptors (regular files, directories and memfd return -EPERM;
+///   targeting another epoll descriptor returns -EOPNOTSUPP and adding the
+///   epoll descriptor to itself returns -EINVAL); event bits cover
+///   EPOLLIN/PRI/OUT/ERR/HUP/RDNORM/RDBAND/WRNORM/WRBAND/RDHUP plus
+///   EPOLLONESHOT and EPOLLET, while EPOLLEXCLUSIVE/EPOLLWAKEUP and unknown
+///   bits return -EINVAL; EPOLLERR/EPOLLHUP are always reported; epoll_pwait
+///   accepts up to 1048576 events, waits with host poll(2) and the same
+///   millisecond timeout/signal-mask rules (mask validated, not applied), and
+///   returns the 12-byte packed epoll_event; EPOLLONESHOT disables an entry
+///   until MOD, EPOLLET reports once until a wait observes the descriptor not
+///   ready or MOD resets it (events arriving while readiness stays asserted
+///   are not distinguished), entries are keyed by guest fd and removed when
+///   that fd closes or changes; a per-instance wakeup pipe wakes blocked waits
+///   on epoll_ctl changes and descriptor closes, and epoll descriptors report
+///   no readiness in ppoll/pselect6; AF_UNIX pathname bind/connect and AF_UNIX sendto/sendmsg
+///   destinations return -ENOSYS directly; recvmsg still reports AF_UNIX
+///   source addresses;
 /// - real signal delivery is not implemented and returns -ENOSYS (counted
 ///   when it reaches the default dispatcher);
 /// - guest pointers are host addresses in the runtime model; null and
