@@ -15,6 +15,26 @@ namespace peakarium::syscall::linux_abi {
 // Syscall numbers (AArch64, asm-generic/unistd.h).
 constexpr std::uint64_t kSysGetcwd = 17;
 constexpr std::uint64_t kSysIoctl = 29;
+constexpr std::uint64_t kSysFlock = 32;
+constexpr std::uint64_t kSysMknodat = 33;
+constexpr std::uint64_t kSysSymlinkat = 36;
+constexpr std::uint64_t kSysLinkat = 37;
+constexpr std::uint64_t kSysStatfs = 43;
+constexpr std::uint64_t kSysFstatfs = 44;
+constexpr std::uint64_t kSysTruncate = 45;
+constexpr std::uint64_t kSysFtruncate = 46;
+constexpr std::uint64_t kSysFallocate = 47;
+constexpr std::uint64_t kSysChdir = 49;
+constexpr std::uint64_t kSysFchdir = 50;
+constexpr std::uint64_t kSysFchmod = 52;
+constexpr std::uint64_t kSysFchmodat = 53;
+constexpr std::uint64_t kSysFchownat = 54;
+constexpr std::uint64_t kSysFchown = 55;
+constexpr std::uint64_t kSysPipe2 = 59;
+constexpr std::uint64_t kSysSync = 81;
+constexpr std::uint64_t kSysFsync = 82;
+constexpr std::uint64_t kSysFdatasync = 83;
+constexpr std::uint64_t kSysUtimensat = 88;
 constexpr std::uint64_t kSysDup = 23;
 constexpr std::uint64_t kSysDup3 = 24;
 constexpr std::uint64_t kSysFcntl = 25;
@@ -68,6 +88,7 @@ constexpr std::uint64_t kSysSchedYield = 124;
 constexpr std::uint64_t kSysRtSigaction = 134;
 constexpr std::uint64_t kSysRtSigprocmask = 135;
 constexpr std::uint64_t kSysUname = 160;
+constexpr std::uint64_t kSysUmask = 166;
 constexpr std::uint64_t kSysPrctl = 167;
 constexpr std::uint64_t kSysGettimeofday = 169;
 constexpr std::uint64_t kSysGetpid = 172;
@@ -82,6 +103,7 @@ constexpr std::uint64_t kSysRenameat2 = 276;
 constexpr std::uint64_t kSysGetrandom = 278;
 constexpr std::uint64_t kSysMemfdCreate = 279;
 constexpr std::uint64_t kSysFaccessat2 = 439;
+constexpr std::uint64_t kSysFchmodat2 = 452;
 
 // errno values (asm-generic/errno-base.h and asm-generic/errno.h).
 constexpr std::int64_t kEperm = 1;
@@ -248,6 +270,7 @@ constexpr std::uint32_t kIoctlFionread = 0x541b;
 
 // openat / fcntl flags.
 constexpr std::int32_t kAtFdcwd = -100;
+constexpr std::uint64_t kAtSymlinkFollow = 0x400;
 constexpr std::uint64_t kAtSymlinkNofollow = 0x100;
 constexpr std::uint64_t kAtEaccess = 0x200;
 constexpr std::uint64_t kAtRemovedir = 0x200;
@@ -289,6 +312,36 @@ constexpr std::uint64_t kFok = 0;
 constexpr std::uint64_t kRok = 4;
 constexpr std::uint64_t kWok = 2;
 constexpr std::uint64_t kXok = 1;
+
+// flock(2) operations.
+constexpr std::int32_t kFlockSh = 1;
+constexpr std::int32_t kFlockEx = 2;
+constexpr std::int32_t kFlockNb = 4;
+constexpr std::int32_t kFlockUn = 8;
+
+// fallocate(2) modes.
+constexpr std::uint32_t kFallacKeepSize = 0x01;
+constexpr std::uint32_t kFallacPunchHole = 0x02;
+
+// utimensat(2) special nanosecond values.
+constexpr std::int64_t kUtimeNow = 1073741823;
+constexpr std::int64_t kUtimeOmit = 1073741822;
+
+// statfs(2) flags and synthetic filesystem magic values.
+constexpr std::int64_t kStRdonly = 1;
+constexpr std::int64_t kStNosuid = 2;
+constexpr std::int64_t kStNodev = 4;
+constexpr std::int64_t kStNoexec = 8;
+constexpr std::int64_t kStSynchronous = 16;
+constexpr std::int64_t kStMandlock = 64;
+constexpr std::int64_t kStWrite = 128;
+constexpr std::int64_t kStAppend = 256;
+constexpr std::int64_t kStImmutable = 512;
+constexpr std::int64_t kStNoatime = 1024;
+constexpr std::int64_t kStNodiratime = 2048;
+constexpr std::int64_t kStRelatime = 4096;
+constexpr std::int64_t kTmpfsMagic = 0x01021994;
+constexpr std::int64_t kAnonInodeMagic = 0x09041934;
 
 // renameat2 flags.
 constexpr std::uint64_t kRenameNoreplace = 1;
@@ -457,6 +510,31 @@ static_assert(offsetof(LinuxStat, st_size) == 48);
 static_assert(offsetof(LinuxStat, st_blocks) == 64);
 static_assert(offsetof(LinuxStat, st_atime_sec) == 72);
 
+// AArch64 struct statfs (asm-generic 64-bit layout): 120 bytes.
+struct LinuxFsid {
+    std::int32_t val[2];
+};
+static_assert(sizeof(LinuxFsid) == 8);
+
+struct LinuxStatfs {
+    std::int64_t f_type;
+    std::int64_t f_bsize;
+    std::int64_t f_blocks;
+    std::int64_t f_bfree;
+    std::int64_t f_bavail;
+    std::int64_t f_files;
+    std::int64_t f_ffree;
+    LinuxFsid f_fsid;
+    std::int64_t f_namelen;
+    std::int64_t f_frsize;
+    std::int64_t f_flags;
+    std::int64_t f_spare[4];
+};
+static_assert(sizeof(LinuxStatfs) == 120);
+static_assert(offsetof(LinuxStatfs, f_fsid) == 56);
+static_assert(offsetof(LinuxStatfs, f_namelen) == 64);
+static_assert(offsetof(LinuxStatfs, f_flags) == 80);
+
 // struct linux_dirent64 header; d_name follows at offset 19. Record length is
 // aligned to 8 bytes and covers the NUL-terminated name.
 struct LinuxDirent64Header {
@@ -501,6 +579,9 @@ static_assert(offsetof(LinuxSigaction, sa_mask) == 24);
 
 // File mode type bits (asm-generic/stat.h / Linux).
 constexpr std::uint32_t kSIfmt = 0170000;
+constexpr std::uint32_t kSIsuid = 04000U;
+constexpr std::uint32_t kSIsgid = 02000U;
+constexpr std::uint32_t kSIsvtx = 01000U;
 constexpr std::uint32_t kSIfdir = 0040000;
 constexpr std::uint32_t kSIfchr = 0020000;
 constexpr std::uint32_t kSIfreg = 0100000;
