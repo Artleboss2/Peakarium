@@ -52,7 +52,7 @@ closed afterwards. xtool drives SwiftPM itself; you never open a project in
 Xcode. On Linux, xtool needs the Swift 6.4 toolchain and an `Xcode.xip`
 download instead.
 
-Expected versions: Xcode 27.1 (or newer), Swift 6.4, xtool 2.x.
+Expected versions: Xcode 27.1 (or newer), Swift 6.4, xtool 1.27.0. This tree was verified with xtool 1.27.0; xtool 2.x has not been verified yet.
 
 ## What to prepare on the Mac
 
@@ -111,9 +111,12 @@ make -C engine/guest test
 xtool dev build --ipa --configuration release
 ```
 
-Step 6 writes the app to `xtool/Peakarium.app` and the IPA to
-`xtool/Peakarium.ipa` (the command prints the path). The build is unsigned;
-that is expected.
+Step 6 writes the IPA to `xtool/Peakarium.ipa` (the command prints the
+path). With xtool 1.27.0 it does not leave an `xtool/Peakarium.app` bundle
+behind; extract the app from the IPA when a later command needs the bundle
+(see below). The build is unsigned; that is expected. `Package.swift` must
+keep `Peakarium` as a `.library` product with a `.target`: xtool refuses
+executable products and targets.
 
 ## Build the signing gate IPA (milestone 1, step 2)
 
@@ -126,16 +129,23 @@ fixture, stage the container and package an unsigned IPA:
 make -C tools/converter
 xtool dev build --ipa --configuration release
 
-# 2. Stage the probe container and package the signing gate IPA (loose layout)
-PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate
+# 2. Extract the app bundle from the IPA (xtool 1.27.0 leaves only the IPA)
+rm -rf /tmp/peakarium-app
+mkdir -p /tmp/peakarium-app
+unzip -q xtool/Peakarium.ipa -d /tmp/peakarium-app
+
+# 3. Stage the probe container and package the signing gate IPA (loose layout)
+PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate \
+  --app /tmp/peakarium-app/Payload/Peakarium.app
 
 # Fallback if Sideloadly refuses the loose dylib: framework layout
 PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate \
+  --app /tmp/peakarium-app/Payload/Peakarium.app \
   --layout framework --output xtool/Peakarium-signing-gate-framework.ipa
 ```
 
-The command defaults to `xtool/Peakarium.app` and writes
-`xtool/Peakarium-signing-gate.ipa`. It runs
+The command defaults to `xtool/Peakarium.app` (pass `--app` when xtool only
+wrote the IPA) and writes `xtool/Peakarium-signing-gate.ipa`. It runs
 `tools/converter/build/peakarium-converter convert` on
 `tools/converter/tests/fixtures/libprobe.so`, checks the Mach-O container
 (arm64, iOS, no writable-and-executable segment, `PKRMACH1` metadata), copies
@@ -161,12 +171,19 @@ prebuilt app bundle and converter:
 make -C tools/converter
 xtool dev build --ipa --configuration release
 
-# 2. Inspect, plan, convert, stage and package
+# 2. Extract the app bundle from the IPA
+rm -rf /tmp/peakarium-app
+mkdir -p /tmp/peakarium-app
+unzip -q xtool/Peakarium.ipa -d /tmp/peakarium-app
+
+# 3. Inspect, plan, convert, stage and package
 PYTHONPATH=tools/peakarium python3 -m peakarium build /path/to/app.apk \
-  --entry-library libmain.so
+  --entry-library libmain.so \
+  --app /tmp/peakarium-app/Payload/Peakarium.app
 ```
 
-Defaults: `--app xtool/Peakarium.app`, `--converter
+Defaults: `--app xtool/Peakarium.app` (pass the extracted
+`Payload/Peakarium.app` when xtool only wrote the IPA), `--converter
 tools/converter/build/peakarium-converter`, `--output
 xtool/Peakarium-<package>.ipa`, `--graphics angle-metal` (`angle-vulkan` and
 `moltenvk` are also accepted). Each arm64-v8a `.so` becomes
@@ -250,7 +267,10 @@ installing. The packaging tool owns the choice; nothing changes on the iPhone.
 - An APK shows "incompatible - no arm64-v8a library": that APK is 32-bit
   only or lacks native code; Peakarium cannot run it.
 - `peakarium signing-gate` says the app bundle is missing: run
-  `xtool dev build --ipa --configuration release` first, or pass `--app`.
+  `xtool dev build --ipa --configuration release` first, extract
+  `xtool/Peakarium.ipa` (for example with
+  `unzip -q xtool/Peakarium.ipa -d /tmp/peakarium-app`), and pass
+  `--app /tmp/peakarium-app/Payload/Peakarium.app`.
 - `peakarium signing-gate` says the converter binary is missing: run
   `make -C tools/converter`.
 - The `Signing gate` line says `Chargement refusé`: read the dyld message. A
