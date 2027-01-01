@@ -4,8 +4,10 @@
 The gate proves that Sideloadly re-signs nested code in `Frameworks/`. The
 converter turns the probe fixture into a Mach-O dylib, this module places it
 in the xtool-built app bundle and zips the result into an unsigned IPA. The
-app calls `dlopen()` on `Frameworks/libprobe.dylib` at launch and reports the
-result on screen.
+app calls `dlopen()` on the staged probe at launch and reports the result on
+screen. Two layouts are supported: `loose` (Frameworks/libprobe.dylib, the
+default) and `framework` (Frameworks/libprobe.framework/libprobe, with a
+framework Info.plist) as the Sideloadly fallback.
 """
 
 from __future__ import annotations
@@ -20,8 +22,34 @@ from pathlib import Path
 
 from .packaging import write_ipa
 
+LAYOUT_LOOSE = "loose"
+LAYOUT_FRAMEWORK = "framework"
+SIGNING_GATE_LAYOUTS = (LAYOUT_LOOSE, LAYOUT_FRAMEWORK)
+
 PROBE_NAME = "libprobe.dylib"
 PROBE_BUNDLE_PATH = f"Frameworks/{PROBE_NAME}"
+FRAMEWORK_NAME = "libprobe.framework"
+FRAMEWORK_PROBE_NAME = "libprobe"
+FRAMEWORK_PROBE_BUNDLE_PATH = f"Frameworks/{FRAMEWORK_NAME}/{FRAMEWORK_PROBE_NAME}"
+FRAMEWORK_INFO_PLIST = (
+    '<?xml version="1.0" encoding="UTF-8"?>\n'
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+    '<plist version="1.0">\n'
+    '<dict>\n'
+    '    <key>CFBundleDevelopmentRegion</key><string>en</string>\n'
+    '    <key>CFBundleExecutable</key><string>libprobe</string>\n'
+    '    <key>CFBundleIdentifier</key><string>com.peakarium.probe</string>\n'
+    '    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n'
+    '    <key>CFBundleName</key><string>libprobe</string>\n'
+    '    <key>CFBundlePackageType</key><string>FMWK</string>\n'
+    '    <key>CFBundleShortVersionString</key><string>0.1</string>\n'
+    '    <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>\n'
+    '    <key>CFBundleVersion</key><string>1</string>\n'
+    '    <key>MinimumOSVersion</key><string>15.0</string>\n'
+    '</dict>\n'
+    '</plist>\n'
+)
 
 _MH_MAGIC_64 = 0xFEEDFACF
 _CPU_TYPE_ARM64 = 0x0100000C
@@ -42,10 +70,22 @@ class SigningGateError(ValueError):
 class SigningGateReport:
     app: str
     fixture: str
+    layout: str
+    probe_path: str
     probe_size: int
     output: str
     output_size: int
     entry_count: int
+
+
+def probe_bundle_path(layout: str) -> str:
+    """Return the in-bundle probe path for a signing-gate layout."""
+    if layout == LAYOUT_LOOSE:
+        return PROBE_BUNDLE_PATH
+    if layout == LAYOUT_FRAMEWORK:
+        return FRAMEWORK_PROBE_BUNDLE_PATH
+    allowed = ", ".join(SIGNING_GATE_LAYOUTS)
+    raise SigningGateError(f"unknown signing-gate layout {layout!r} (choose {allowed})")
 
 
 def verify_container(path: Path) -> int:
@@ -166,8 +206,10 @@ def stage_signing_gate(
     fixture: Path,
     converter: Path,
     output: Path,
+    layout: str = LAYOUT_LOOSE,
 ) -> SigningGateReport:
-    """Stage `Frameworks/libprobe.dylib` in the app and write an unsigned IPA."""
+    """Stage the probe in the app (loose dylib or framework) and write an IPA."""
+    bundle_path = probe_bundle_path(layout)
     app = Path(app)
     fixture = Path(fixture)
     converter = Path(converter)
@@ -187,10 +229,18 @@ def stage_signing_gate(
         shutil.copytree(app, staged_app, symlinks=True)
         frameworks = staged_app / "Frameworks"
         frameworks.mkdir(parents=True, exist_ok=True)
-        probe = frameworks / PROBE_NAME
+        if layout == LAYOUT_FRAMEWORK:
+            framework = frameworks / FRAMEWORK_NAME
+            framework.mkdir(parents=True, exist_ok=True)
+            probe = framework / FRAMEWORK_PROBE_NAME
+        else:
+            framework = None
+            probe = frameworks / PROBE_NAME
         _run_converter(converter, fixture, probe)
         probe.chmod(0o755)
         probe_size = verify_container(probe)
+        if framework is not None:
+            (framework / "Info.plist").write_text(FRAMEWORK_INFO_PLIST, encoding="utf-8")
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             prefix=output.name + ".",
@@ -208,6 +258,8 @@ def stage_signing_gate(
     return SigningGateReport(
         app=str(app),
         fixture=str(fixture),
+        layout=layout,
+        probe_path=bundle_path,
         probe_size=probe_size,
         output=str(output),
         output_size=output.stat().st_size,
