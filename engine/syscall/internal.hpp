@@ -139,6 +139,7 @@ struct SyscallImpl {
     // Syscall groups.
     std::int64_t handle_memory(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_files(std::uint64_t number, const std::uint64_t* args);
+    std::int64_t handle_ioctl(const std::uint64_t* args);
     std::int64_t handle_process(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_sockets(std::uint64_t number, const std::uint64_t* args);
     std::int64_t handle_polling(std::uint64_t number, const std::uint64_t* args);
@@ -183,9 +184,13 @@ void fill_linux_stat_from_host(const struct stat& host, linux_abi::LinuxStat& ou
 void fill_synthetic_stat(const std::string& virtual_path, bool is_dir,
                          linux_abi::LinuxStat& out);
 
-// Descriptor table helpers shared by the files and sockets groups.
+// Descriptor table and open-file flag helpers shared by the syscall groups.
 std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd);
 int install_fd(Impl& impl, std::shared_ptr<OpenFile> file, bool cloexec);
+// Applies guest open status flags (O_APPEND/O_NONBLOCK) to the host descriptor
+// when the file is backed by one, then stores the flags. The caller holds
+// impl.mutex. Host failure leaves the stored flags unchanged.
+std::int64_t apply_file_status_flags(OpenFile& file, std::uint64_t linux_flags);
 // Removes epoll registrations for fd and wakes blocked epoll waits.
 // The caller holds impl.mutex.
 void epoll_on_fd_closed(Impl& impl, int fd);
