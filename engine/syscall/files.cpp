@@ -11,6 +11,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -20,23 +22,6 @@
 
 namespace peakarium::syscall {
 namespace {
-
-enum class MountKind {
-    SyntheticDir,
-    HostData,
-    HostSystem,
-    Device,
-};
-
-struct ResolvedPath {
-    MountKind kind = MountKind::SyntheticDir;
-    std::filesystem::path host_path;
-    std::string virtual_path;
-    std::vector<std::string> entries;  // synthetic dirs only
-    bool host_exists = false;
-    bool host_is_dir = false;
-    bool host_is_symlink = false;
-};
 
 int host_open_base_flags() {
 #ifdef O_CLOEXEC
@@ -143,6 +128,7 @@ bool starts_with_component(const std::string& path, const std::string& prefix) {
 
 std::int64_t base_for_dirfd(Impl& impl, int dirfd, std::string& base) {
     if (dirfd == linux_abi::kAtFdcwd) {
+        std::lock_guard<std::mutex> lock(impl.mutex);
         base = impl.cwd;
         return 0;
     }
@@ -343,11 +329,18 @@ std::int64_t fstat_file(Impl& impl, OpenFile& file, linux_abi::LinuxStat& out) {
     }
     if (file.kind == OpenFile::Kind::Memfd) {
         fill_synthetic_stat(file.virtual_path, false, out);
-        out.st_mode = linux_abi::kSIfreg | 0600U;
+        out.st_mode = file.mem_mode;
+        out.st_uid = file.mem_uid;
+        out.st_gid = file.mem_gid;
         out.st_nlink = 1;
         out.st_size = static_cast<std::int64_t>(file.mem_data.size());
         out.st_blocks = static_cast<std::int64_t>((file.mem_data.size() + 511) / 512);
-        out.st_atime_sec = out.st_mtime_sec = out.st_ctime_sec = file.mem_time_sec;
+        out.st_atime_sec = file.mem_atime_sec;
+        out.st_atime_nsec = file.mem_atime_nsec;
+        out.st_mtime_sec = file.mem_mtime_sec;
+        out.st_mtime_nsec = file.mem_mtime_nsec;
+        out.st_ctime_sec = file.mem_ctime_sec;
+        out.st_ctime_nsec = file.mem_ctime_nsec;
         return 0;
     }
     if (file.kind == OpenFile::Kind::Epoll) {
@@ -388,6 +381,28 @@ std::int64_t stat_resolved(Impl& impl, const ResolvedPath& resolved, bool nofoll
     return 0;
 }
 
+void touch_mem_metadata_locked(OpenFile& file, bool atime, bool mtime, bool ctime,
+                               bool clear_special) {
+    linux_abi::LinuxTimespec now{};
+    if (current_timespec(linux_abi::kClockRealtime, now) == 0) {
+        if (atime) {
+            file.mem_atime_sec = now.tv_sec;
+            file.mem_atime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
+        }
+        if (mtime) {
+            file.mem_mtime_sec = now.tv_sec;
+            file.mem_mtime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
+        }
+        if (ctime) {
+            file.mem_ctime_sec = now.tv_sec;
+            file.mem_ctime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
+        }
+    }
+    if (clear_special && ::geteuid() != 0) {
+        file.mem_mode &= ~(linux_abi::kSIsuid | linux_abi::kSIsgid);
+    }
+}
+
 std::int64_t do_read(Impl& impl, int fd, std::uint64_t buffer, std::size_t count) {
     if (count > 0 && (buffer == 0 || buffer + count < buffer)) return -linux_abi::kEfault;
     if (count > 0x7ffff000ULL) count = 0x7ffff000ULL;
@@ -406,6 +421,9 @@ std::int64_t do_read(Impl& impl, int fd, std::uint64_t buffer, std::size_t count
             std::memcpy(destination, file->mem_data.data() + file->mem_pos, take);
         }
         file->mem_pos += take;
+        if (take > 0) {
+            touch_mem_metadata_locked(*file, true, false, false, false);
+        }
         return static_cast<std::int64_t>(take);
     }
     const ssize_t result = ::read(file->host_fd, destination, count);
@@ -426,11 +444,20 @@ std::int64_t do_write(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
         std::lock_guard<std::mutex> lock(impl.mutex);
         const std::size_t end = file->mem_pos + count;
         if (end < file->mem_pos) return -linux_abi::kEfbig;
-        if (end > file->mem_data.size()) file->mem_data.resize(end, 0);
+        try {
+            if (end > file->mem_data.size()) file->mem_data.resize(end, 0);
+        } catch (const std::bad_alloc&) {
+            return -linux_abi::kEnomem;
+        } catch (const std::length_error&) {
+            return -linux_abi::kEfbig;
+        }
         if (count > 0 && source != nullptr) {
             std::memcpy(file->mem_data.data() + file->mem_pos, source, count);
         }
         file->mem_pos = end;
+        if (count > 0) {
+            touch_mem_metadata_locked(*file, false, true, true, true);
+        }
         return static_cast<std::int64_t>(count);
     }
     if (file->kind == OpenFile::Kind::Socket) {
@@ -469,6 +496,9 @@ std::int64_t do_pread(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
         if (take > 0 && destination != nullptr) {
             std::memcpy(destination, file->mem_data.data() + start, take);
         }
+        if (take > 0) {
+            touch_mem_metadata_locked(*file, true, false, false, false);
+        }
         return static_cast<std::int64_t>(take);
     }
     const ssize_t result = ::pread(file->host_fd, destination, count, offset);
@@ -494,9 +524,18 @@ std::int64_t do_pwrite(Impl& impl, int fd, std::uint64_t buffer, std::size_t cou
         const std::uint64_t start = static_cast<std::uint64_t>(offset);
         if (start + count < start) return -linux_abi::kEfbig;
         const std::size_t end = static_cast<std::size_t>(start + count);
-        if (end > file->mem_data.size()) file->mem_data.resize(end, 0);
+        try {
+            if (end > file->mem_data.size()) file->mem_data.resize(end, 0);
+        } catch (const std::bad_alloc&) {
+            return -linux_abi::kEnomem;
+        } catch (const std::length_error&) {
+            return -linux_abi::kEfbig;
+        }
         if (count > 0 && source != nullptr) {
             std::memcpy(file->mem_data.data() + start, source, count);
+        }
+        if (count > 0) {
+            touch_mem_metadata_locked(*file, false, true, true, true);
         }
         return static_cast<std::int64_t>(count);
     }
@@ -531,6 +570,16 @@ std::int64_t writable_host_path(Impl& impl, const std::string& raw_virtual,
 }
 
 }  // namespace
+
+std::int64_t resolve_guest_path(Impl& impl, int dirfd, const std::string& raw,
+                                bool allow_final_symlink, ResolvedPath& out) {
+    return resolve_path(impl, dirfd, raw, allow_final_symlink, out);
+}
+
+std::int64_t writable_guest_path(Impl& impl, const std::string& raw,
+                                 const ResolvedPath& resolved, bool allow_root) {
+    return writable_host_path(impl, raw, resolved, allow_root);
+}
 
 std::shared_ptr<OpenFile> lookup_fd(Impl& impl, int fd) {
     std::lock_guard<std::mutex> lock(impl.mutex);
@@ -625,6 +674,7 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
             file->linux_flags = stored_linux_flags(guest_flags);
             file->virtual_path = resolved.virtual_path;
             file->host_path = resolved.host_path;
+            file->device_node = true;
             const int fd = install_fd(*this, std::move(file), cloexec);
             if (fd < 0) {
                 ::close(host_fd);
@@ -648,16 +698,28 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
                                         {}, file);
             if (error != 0) return error;
             file->linux_flags = stored_linux_flags(guest_flags);
+            file->read_only = resolved.kind == MountKind::HostSystem;
             const int fd = install_fd(*this, std::move(file), cloexec);
             return fd < 0 ? -linux_abi::kEmfile : fd;
         }
         if ((guest_flags & linux_abi::kODirectory) != 0 && exists) {
             return -linux_abi::kEnotdir;
         }
+        const bool host_creating = creating && !exists;
+        mode_t create_mode = static_cast<mode_t>(mode & 07777U);
+        if (host_creating) {
+            std::lock_guard<std::mutex> lock(mutex);
+            create_mode = static_cast<mode_t>(create_mode &
+                                              ~static_cast<mode_t>(umask_value));
+        }
         const int host_fd = ::open(resolved.host_path.string().c_str(),
-                                   translate_host_open_flags(guest_flags),
-                                   static_cast<mode_t>(mode & 0777));
+                                   translate_host_open_flags(guest_flags), create_mode);
         if (host_fd < 0) return fail_host_errno(errno);
+        if (host_creating && ::fchmod(host_fd, create_mode) != 0) {
+            const int error = errno;
+            ::close(host_fd);
+            return fail_host_errno(error);
+        }
         if (cloexec) {
             ::fcntl(host_fd, F_SETFD, FD_CLOEXEC);
         }
@@ -668,6 +730,7 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         file->linux_flags = stored_linux_flags(guest_flags);
         file->virtual_path = resolved.virtual_path;
         file->host_path = resolved.host_path;
+        file->read_only = resolved.kind == MountKind::HostSystem;
         const int fd = install_fd(*this, std::move(file), cloexec);
         if (fd < 0) {
             ::close(host_fd);
@@ -873,8 +936,22 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         if (error != 0) return error;
         if (resolved.kind != MountKind::HostData) return -linux_abi::kEexist;
         if (resolved.host_exists && !resolved.host_is_symlink) return -linux_abi::kEexist;
-        if (::mkdir(resolved.host_path.string().c_str(), static_cast<mode_t>(mode & 0777)) != 0) {
+        mode_t create_mode;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            create_mode = static_cast<mode_t>(mode & 07777U) &
+                          ~static_cast<mode_t>(umask_value);
+        }
+        const std::string native = resolved.host_path.string();
+        if (::mkdir(native.c_str(), create_mode) != 0) {
             return fail_host_errno(errno);
+        }
+        // The host umask also applies to mkdir(2); normalize to the guest
+        // mode so the guest's own umask is the only mask that takes effect.
+        if (::chmod(native.c_str(), create_mode) != 0) {
+            const int error = errno;
+            ::rmdir(native.c_str());
+            return fail_host_errno(error);
         }
         return 0;
     }
@@ -1095,10 +1172,16 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         const std::uint64_t buffer_address = args[0];
         const std::uint64_t size = args[1];
         if (buffer_address == 0) return -linux_abi::kEfault;
-        if (size < cwd.size() + 1) return -linux_abi::kErange;
-        const std::int64_t error = write_guest_bytes(buffer_address, cwd.data(), cwd.size() + 1);
+        std::string cwd_snapshot;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            cwd_snapshot = cwd;
+        }
+        if (size < cwd_snapshot.size() + 1) return -linux_abi::kErange;
+        const std::int64_t error =
+            write_guest_bytes(buffer_address, cwd_snapshot.data(), cwd_snapshot.size() + 1);
         if (error != 0) return error;
-        return static_cast<std::int64_t>(cwd.size() + 1);
+        return static_cast<std::int64_t>(cwd_snapshot.size() + 1);
     }
 
     if (number == linux_abi::kSysReadlinkat) {
@@ -1179,20 +1262,38 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
             stack.push_back(component);
         }
 
+        const auto write_host_symlink = [&](const std::filesystem::path& path) -> std::int64_t {
+            char link_target[linux_abi::kPathMax];
+            const ssize_t length =
+                ::readlink(path.string().c_str(), link_target, sizeof(link_target));
+            if (length < 0) return fail_host_errno(errno);
+            const std::uint64_t count = std::min<std::uint64_t>(
+                static_cast<std::uint64_t>(length), buffer_size);
+            if (count > 0) {
+                const std::int64_t write_error = write_guest_bytes(
+                    buffer_address, link_target, static_cast<std::size_t>(count));
+                if (write_error != 0) return write_error;
+            }
+            return static_cast<std::int64_t>(count);
+        };
+
         const int link_kind = synthetic_link_kind(stack);
         if (link_kind == 0) {
             ResolvedPath resolved;
             error = resolve_path(*this, dirfd, raw, true, resolved);
             if (error != 0) return error;
             if (!resolved.host_exists) return -linux_abi::kEnoent;
-            if (resolved.host_is_symlink) return -linux_abi::kEnosys;
+            if (resolved.host_is_symlink) return write_host_symlink(resolved.host_path);
             return -linux_abi::kEinval;
         }
 
         std::string target;
         bool target_is_directory = false;
         if (link_kind == 1) {
-            target = cwd;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                target = cwd;
+            }
             target_is_directory = true;
         } else {
             const std::string& digits = stack[3];
@@ -1256,7 +1357,7 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         error = resolve_path(*this, static_cast<int>(linux_abi::kAtFdcwd), actual, true, resolved);
         if (error != 0) return error;
         if (!resolved.host_exists) return -linux_abi::kEnoent;
-        if (resolved.host_is_symlink) return -linux_abi::kEnosys;
+        if (resolved.host_is_symlink) return write_host_symlink(resolved.host_path);
         return -linux_abi::kEinval;
     }
 
@@ -1271,9 +1372,16 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         file->kind = OpenFile::Kind::Memfd;
         file->virtual_path = "/memfd:" + name;
         file->linux_flags = linux_abi::kORdwr;
+        file->mem_uid = static_cast<std::uint32_t>(::getuid());
+        file->mem_gid = static_cast<std::uint32_t>(::getgid());
         linux_abi::LinuxTimespec now{};
         if (current_timespec(linux_abi::kClockRealtime, now) == 0) {
-            file->mem_time_sec = now.tv_sec;
+            file->mem_atime_sec = now.tv_sec;
+            file->mem_mtime_sec = now.tv_sec;
+            file->mem_ctime_sec = now.tv_sec;
+            file->mem_atime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
+            file->mem_mtime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
+            file->mem_ctime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
         }
         const int fd = install_fd(*this, std::move(file), (flags & 1) != 0);
         return fd < 0 ? -linux_abi::kEmfile : fd;
