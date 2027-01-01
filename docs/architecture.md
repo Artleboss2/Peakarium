@@ -169,8 +169,11 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   `MREMAP_FIXED` and `MREMAP_DONTUNMAP` return `-ENOSYS` directly. The layer
   also provides virtual mounts (`/data/data/<package>` writable, `/system`
   read-only) with descriptor and file syscalls, `memfd_create`, clocks,
-  futexes, `getrandom`, process ids, `prctl` thread name, minimal signal
-  mask/action state, and diagnostics for unsupported numbers. `readlinkat`
+  futexes, `getrandom`, process ids, process credentials/groups/process
+group/session, resource limits, `getrusage`/`times`/`getcpu`, `prctl`
+  thread name/dumpable/pdeathsig/no_new_privs, signal actions/masks/pending
+  set with synchronous handler delivery, and diagnostics for unsupported
+  numbers. `readlinkat`
   resolves synthetic `/proc/self/cwd` and `/proc/self/fd/<n>` links (open
   descriptors return their virtual paths, pipes report `pipe:[inode]`;
   standard descriptors 0/1/2 return `/dev/stdin`, `/dev/stdout`,
@@ -202,8 +205,8 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   with a non-empty `msg_controllen` returns `-EFAULT` when `msg_control` is
   null and `-ENOSYS` otherwise, and `recvmsg` ignores its control buffer.
   Host SIGPIPE is
-  suppressed on socket sends while real signal delivery is not implemented,
-  so a closed peer returns `-EPIPE` instead of terminating the runtime.
+  suppressed on socket sends, so a closed peer returns `-EPIPE`; v0 does not
+  synthesize a guest SIGPIPE from that error.
   `mmap` on a socket descriptor returns `-EPERM`. Descriptor ioctl v0 handles
   `FIOCLEX`/`FIONCLEX` (per-descriptor `FD_CLOEXEC`, argument ignored),
   `FIONBIO` (a 32-bit int toggles the shared `O_NONBLOCK` flag and mirrors it
@@ -224,7 +227,9 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   1024 descriptors with read, write and except `fd_set`s and returns `-EBADF`
   for a descriptor outside the table. Both use host millisecond timeout
   rounding and validate a non-null signal mask argument (8-byte sigset)
-  without applying it because signal delivery is not implemented. Host
+  without applying it during the wait; signal handlers are only delivered
+  synchronously at syscall boundaries, so these waits are not interrupted
+  asynchronously by signals. Host
   `revents` are filtered to the requested bits plus `POLLERR`, `POLLHUP` and
   `POLLNVAL`; `POLLRDHUP` is mapped only where the host defines it. epoll v0
   adds `epoll_create1`, `epoll_ctl` and `epoll_pwait`. `epoll_create1` accepts
@@ -240,7 +245,9 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   bits return `-EINVAL`, and `EPOLLERR`/`EPOLLHUP` are always reported.
   `epoll_pwait` accepts up to 1048576 events, waits through host `poll(2)`
   using the same millisecond timeout and validated-but-unapplied 8-byte
-  signal mask rules as `ppoll`, and returns the 12-byte packed `epoll_event`.
+  signal mask rules as `ppoll` (the mask is not applied during the wait and
+  signals do not interrupt it asynchronously), and returns the 12-byte packed
+  `epoll_event`.
   `EPOLLONESHOT` disables an entry until MOD; `EPOLLET` reports once until a
   wait observes the descriptor not ready or MOD resets it, so events that
   arrive while readiness stays asserted are not distinguished. Entries are
@@ -277,12 +284,74 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   host execute permission. On Darwin hosts, `mknodat` regular and socket
   nodes use `open` and `bind` fallbacks. Open descriptors to `/system`, virtual
   devices and synthetic directories reject metadata changes with `-EROFS`;
-  path-based metadata changes on `/system` check existence first. Real signal delivery remains
-  counted as unsupported; symlinks are never followed in guest mounts. The
-  syscall, socket, descriptor ioctl, filesystem metadata and polling tests
-  run on Linux; Darwin-specific `sockaddr` length fields, `SO_NOSIGPIPE`,
-  host `statfs` fields, `flock` on sockets and host `FIONREAD` behavior are
-  compile-guarded or not exercised on a Mac or iPhone yet.
+  path-based metadata changes on `/system` check existence first; symlinks are
+  never followed in guest mounts.
+
+  Process identity, credentials and limits v0 add `getuid`/`geteuid`/`getgid`/
+  `getegid`, `getresuid`/`getresgid`, `setuid`/`setgid`, `setreuid`/`setregid`,
+  `setresuid`/`setresgid`, `setfsuid`/`setfsgid`, `getgroups`/`setgroups`,
+  `getpgid`/`setpgid`, `getsid`/`setsid`, `getrlimit`/`setrlimit`/
+  `prlimit64`, `getrusage`, `times` and `getcpu`. Credentials are virtual and
+  start from the host real and effective IDs (saved IDs equal effective,
+  supplementary groups empty); uid 0 acts as root for credential checks.
+  Saved-ID transitions follow Linux (`setresuid` always sets `fsuid` to the
+  new euid; `setreuid` updates `suid` when the real ID is supplied or the new
+  effective ID differs from the old real ID, and also sets `fsuid` to the new
+  euid; group calls use the same rules), while `setfsuid`/`setfsgid` return the
+  previous fs ID. The guest is one process/process group/session (`pgid = sid = pid`),
+  so `setsid` returns `-EPERM` and `setpgid` accepts only the self process
+  group. On Linux the 16 resource limits are initialized from host `getrlimit`;
+  on other hosts synthetic defaults are used (NOFILE 1024/4096, STACK 8 MiB,
+  others unlimited). Only `RLIMIT_NOFILE` is enforced, as the maximum guest fd
+  number (new descriptors fail with `-EMFILE`/`-EBADF` per operation); other
+  limits are stored, reported and permission-checked. `getrusage` fills the
+  144-byte AArch64 layout from host `getrusage` (`RUSAGE_SELF`, `RUSAGE_CHILDREN`,
+  and `RUSAGE_THREAD` where the host defines it); `times` uses host `times(2)`;
+  `getcpu` reports CPU 0/node 0. `prctl` adds `PR_SET/GET_DUMPABLE`,
+  `PR_SET/GET_PDEATHSIG` and `PR_SET/GET_NO_NEW_PRIVS` as state only (no
+  parent-death notification), and unknown options still return `-ENOSYS`.
+  Guest credentials drive memfd creation ownership and memfd chown checks;
+  host-backed files keep host ownership.
+
+  Signals v0 delivers handlers synchronously on the owner thread at syscall
+  boundaries after the syscall result is computed. It covers `rt_sigaction`,
+  `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, `rt_sigtimedwait`,
+  `sigaltstack`, `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo` and
+  `rt_tgsigqueueinfo`. Standard signals coalesce and keep their first record;
+  realtime signals 32..64 queue in FIFO order with per-record payloads.
+  Self-targeted queueinfo preserves the caller's siginfo payload including
+  `si_errno`, `si_pid`, `si_uid` and `si_value`, accepts any `si_code`, and
+  only replaces `si_signo`; `rt_sigqueueinfo` accepts only the positive self
+  pid (pid 0, negative groups and other pids return `-ESRCH`).
+  `SIGKILL`/`SIGSTOP` cannot be caught or blocked; `SIG_IGN` discards at
+  generation; `SIGCONT` resumes a stopped guest before disposition handling,
+  even when ignored or blocked; default-ignore (`SIGCHLD`, `SIGCONT`, `SIGURG`,
+  `SIGWINCH`) and default-stop (`SIGSTOP`, `SIGTSTP`, `SIGTTIN`, `SIGTTOU`)
+  actions are emulated, and other default actions set `terminated()` with
+  `termination_signal()`. A handled signal blocks itself plus `sa_mask` (unless
+  `SA_NODEFER`), restores the previous mask after the handler, honors
+  `SA_RESETHAND` and `SA_SIGINFO`, and passes a zeroed ucontext with `uc_stack`
+  and `uc_sigmask`. `sigsuspend`/`sigtimedwait` wait on a condition variable
+  that `kill`/`tkill`/`tgkill`/`sigqueueinfo` notify; `sigtimedwait` pops the
+  lowest pending record from its wait set and returns `-EINTR` when an
+  unblocked handled, fatal or stop signal outside the set arrives (the
+  boundary delivery then runs it), while timeout deadlines are clamped to the
+  steady-clock maximum. Documented v0 limitations: handlers are direct
+  host-ABI calls on the current host stack, not a Linux `rt_sigframe`; `rt_sigreturn` still returns
+  `-ENOSYS`; `SA_ONSTACK` and `sigaltstack` contents are stored and reported
+  but the handler does not switch stacks; mcontext registers are zero;
+  `SA_RESTART` and `SA_RESTORER` are stored but not interpreted; blocking
+  waits (`ppoll`, `pselect6`, `epoll_pwait`, `nanosleep`) are not interrupted
+  asynchronously; and host SIGPIPE on socket sends stays suppressed rather
+  than becoming a guest SIGPIPE. Once `terminated()` is set the runtime must
+  stop guest execution; the layer suppresses further handlers and queues no
+  further signals.
+
+  The syscall, socket, descriptor ioctl, filesystem metadata, polling,
+  identity/limits and signal tests run on Linux. Darwin-specific `sockaddr`
+  length fields, `SO_NOSIGPIPE`, host `statfs` fields, `flock` on sockets,
+  host `FIONREAD` behavior, non-Linux resource-limit initialization and the
+  Darwin compile are compile-guarded or not exercised on a Mac or iPhone yet.
 
 ### Library conversion (build time)
 
