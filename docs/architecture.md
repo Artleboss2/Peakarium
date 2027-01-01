@@ -3,10 +3,11 @@
 Status: specification for milestones 0 to 3. Converter v0 (`tools/converter`),
 the signing gate harness, `peakarium build` (with `resources.arsc` label
 resolution), the local `peakarium desk` upload page, the loader v0 core
-(`engine/loader`) and the syscall layer v0 core (`engine/syscall`) exist;
-paths marked "planned" do not exist yet. The engine cores are portable C++20
-with tests on the build machine, not yet wired into the xtool app or run on
-the iPhone.
+(`engine/loader`) and the syscall layer v0 core (`engine/syscall`, including
+memory, files, filesystem metadata, sockets, ioctl, polling, process
+identity/limits and signals) exist; paths marked "planned" do not exist yet.
+The engine cores are portable C++20 with tests on the build machine, not yet
+wired into the xtool app or run on the iPhone.
 
 ## Decisions
 
@@ -128,7 +129,7 @@ avoids delivering a Darwin signal inside host frameworks.
 | Area | Path | Owns |
 | --- | --- | --- |
 | Loader | `engine/loader` | Android linker semantics: load groups, namespaces, symbol lookup and versions, RELA/RELR/APS2/IRELATIVE relocations, TLS, `init_array`, `dlopen`/`dlsym`/`dl_iterate_phdr`. Opens containers with `dlopen`, writes only data. v0 core exists (portable, tested); see below. |
-| Syscall layer | `engine/syscall` | Memory, files and descriptors, threads/futex, signals, time, sockets, memfd/ashmem, `/proc` minimum, Android properties. Linux numbers never reach Darwin. v0 core exists (portable, tested); see below. |
+| Syscall layer | `engine/syscall` | Memory, files and descriptors, filesystem metadata, threads/futex, signals, time, sockets, polling, ioctl, process identity/credentials/limits, memfd/ashmem, `/proc` minimum, Android properties. Linux numbers never reach Darwin. v0 core exists (portable, tested); see below. |
 | Guest system | `engine/guest` (planned) | Bionic (`libc`, `libm`, `libdl`), `ld-android`, NDK front libraries (`liblog`, `libandroid`, `libEGL`, `libGLESv2`, `libvulkan`, `libOpenSLES`, `libaaudio`, ...). Prebuilt, pinned, with provenance. |
 | Mini-JVM | `engine/java` (planned) | `JNIEnv`, class and method registry, field and native-method binding, thin stand-ins for the Java framework classes Unity calls. No DEX execution. |
 | Graphics | `engine/graphics` (planned) | EGL/GLES/Vulkan host bridge, `CAMetalLayer` presentation, swapchain copy, surface lifetime, GPU background gate. |
@@ -337,11 +338,12 @@ group/session, resource limits, `getrusage`/`times`/`getcpu`, `prctl`
   unblocked handled, fatal or stop signal outside the set arrives (the
   boundary delivery then runs it), while timeout deadlines are clamped to the
   steady-clock maximum. Documented v0 limitations: handlers are direct
-  host-ABI calls on the current host stack, not a Linux `rt_sigframe`; `rt_sigreturn` still returns
-  `-ENOSYS`; `SA_ONSTACK` and `sigaltstack` contents are stored and reported
-  but the handler does not switch stacks; mcontext registers are zero;
-  `SA_RESTART` and `SA_RESTORER` are stored but not interpreted; blocking
-  waits (`ppoll`, `pselect6`, `epoll_pwait`, `nanosleep`) are not interrupted
+  host-ABI calls on the current host stack, not a Linux `rt_sigframe`;
+  `rt_sigreturn` still returns `-ENOSYS`; `SA_ONSTACK` and `sigaltstack`
+  contents are stored and reported but the handler does not switch stacks;
+  mcontext registers are zero; `SA_RESTART` and `SA_RESTORER` are stored but
+  not interpreted; blocking waits (`ppoll`, `pselect6`, `epoll_pwait`,
+  `nanosleep`) are not interrupted
   asynchronously; and host SIGPIPE on socket sends stays suppressed rather
   than becoming a guest SIGPIPE. Once `terminated()` is set the runtime must
   stop guest execution; the layer suppresses further handlers and queues no
