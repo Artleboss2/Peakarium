@@ -1048,7 +1048,8 @@ void test_readlinkat() {
              -abi::kEfault);
     CHECK_EQ(read_link(9999, "x", 64), -abi::kEbadf);
     CHECK_EQ(read_link(static_cast<int>(file_fd), "x", 64), -abi::kEnotdir);
-    CHECK_EQ(read_link(abi::kAtFdcwd, "/system/lib/link.so", 64), -abi::kEnosys);
+    CHECK_EQ(read_link(abi::kAtFdcwd, "/system/lib/link.so", 64), 9);
+    CHECK(std::memcmp(buffer, "libfoo.so", 9) == 0);
     CHECK_EQ(read_link(abi::kAtFdcwd, "/system/lib/link.so/child", 64), -abi::kEloop);
     CHECK_EQ(f.layer->unsupported_total(), 0);
 
@@ -1400,6 +1401,1162 @@ void test_ioctl() {
     CHECK_EQ(ioctl_call(9999, abi::kIoctlFionbio, 0), -abi::kEbadf);
     CHECK_EQ(ioctl_call(9999, 0xdeadbeef, 0), -abi::kEbadf);
     f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(fd)});
+}
+
+void test_pipe_nodes_links() {
+    Fixture f;
+    const std::string base = "/data/data/com.example.probe";
+    auto dirfd_arg = [](int fd) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(fd));
+    };
+
+    // pipe2 flags, descriptor state, data flow, synthetic readlink and EOF.
+    int pipe_fds[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysPipe2, {ptr_of(pipe_fds), 0x3}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysPipe2, {0, 0}), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysPipe2, {ptr_of(pipe_fds), 0}), 0);
+    const int pipe_read = pipe_fds[0];
+    const int pipe_write = pipe_fds[1];
+    CHECK(pipe_read >= 3 && pipe_write >= 3 && pipe_read != pipe_write);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {dirfd_arg(pipe_read), abi::kFGetfd, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {dirfd_arg(pipe_read), abi::kFGetfl, 0}),
+             abi::kORdonly);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {dirfd_arg(pipe_write), abi::kFGetfl, 0}),
+             abi::kOWronly);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(pipe_write), ptr_of("hello"), 5}), 5);
+    char pipe_buffer[16] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(pipe_read), ptr_of(pipe_buffer), 16}),
+             5);
+    CHECK(std::memcmp(pipe_buffer, "hello", 5) == 0);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {dirfd_arg(pipe_read), 0, 0}), -abi::kEspipe);
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(pipe_read), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfifo);
+    char link_buffer[64] = {0};
+    const std::string pipe_link = "/proc/self/fd/" + std::to_string(pipe_read);
+    const std::int64_t pipe_link_length =
+        f.invoke(abi::kSysReadlinkat,
+                 {dirfd_arg(abi::kAtFdcwd), ptr_of(pipe_link.c_str()),
+                  ptr_of(link_buffer), sizeof(link_buffer)});
+    CHECK(pipe_link_length > 7);
+    CHECK(std::string(link_buffer, static_cast<std::size_t>(pipe_link_length))
+              .rfind("pipe:[", 0) == 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(pipe_write)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(pipe_read), ptr_of(pipe_buffer), 16}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(pipe_read)}), 0);
+
+    CHECK_EQ(f.invoke(abi::kSysPipe2,
+                      {ptr_of(pipe_fds), abi::kOCloexec | abi::kONonblock}),
+             0);
+    const int nb_read = pipe_fds[0];
+    const int nb_write = pipe_fds[1];
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {dirfd_arg(nb_read), abi::kFGetfd, 0}),
+             abi::kFdCloexec);
+    CHECK_EQ(f.invoke(abi::kSysFcntl, {dirfd_arg(nb_write), abi::kFGetfd, 0}),
+             abi::kFdCloexec);
+    CHECK((f.invoke(abi::kSysFcntl, {dirfd_arg(nb_read), abi::kFGetfl, 0}) &
+           abi::kONonblock) != 0);
+    CHECK((f.invoke(abi::kSysFcntl, {dirfd_arg(nb_write), abi::kFGetfl, 0}) &
+           abi::kONonblock) != 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(nb_read), ptr_of(pipe_buffer), 1}),
+             -abi::kEagain);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(nb_write), ptr_of("x"), 1}), 1);
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(nb_read), ptr_of(pipe_buffer), 1}), 1);
+    CHECK_EQ(pipe_buffer[0], 'x');
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(nb_read)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(nb_write)}), 0);
+
+    // Guest umask masks creation modes for open, mkdir and mknodat.
+    CHECK_EQ(f.invoke(abi::kSysUmask, {0022}), 0022);
+    CHECK_EQ(f.invoke(abi::kSysUmask, {0077}), 0022);
+    const std::string masked_path = base + "/masked.txt";
+    const std::int64_t masked_fd = open_at(f, abi::kAtFdcwd, masked_path.c_str(),
+                                           abi::kORdwr | abi::kOCreat, 0666);
+    CHECK(masked_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(masked_fd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0600U);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(masked_fd)}), 0);
+    const std::string masked_dir = base + "/masked_dir";
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(masked_dir.c_str()), 0777}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(masked_dir.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0700U);
+    CHECK_EQ(f.invoke(abi::kSysUmask, {0}), 0077);
+    const std::string open_mode_path = base + "/open_mode.txt";
+    const std::int64_t open_mode_fd =
+        open_at(f, abi::kAtFdcwd, open_mode_path.c_str(),
+                abi::kORdwr | abi::kOCreat, 0666);
+    CHECK(open_mode_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(open_mode_fd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0666U);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(open_mode_fd)}), 0);
+    const std::string special_open_path = base + "/special_open.txt";
+    const std::int64_t special_open_fd =
+        open_at(f, abi::kAtFdcwd, special_open_path.c_str(),
+                abi::kORdwr | abi::kOCreat, 04755);
+    CHECK(special_open_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(special_open_fd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 04755U);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(special_open_fd)}), 0);
+    const std::string special_dir_path = base + "/special_dir";
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(special_dir_path.c_str()),
+                       01777}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(special_dir_path.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 01777U);
+    CHECK_EQ(f.invoke(abi::kSysUmask, {0022}), 0);
+
+    // mknodat creates regular, FIFO and socket nodes in writable data only.
+    const std::string fifo_path = base + "/node.fifo";
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(fifo_path.c_str()),
+                       abi::kSIfifo | 0666, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(fifo_path.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfifo);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0644U);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(fifo_path.c_str()),
+                       abi::kSIfifo | 0600, 0}),
+             -abi::kEexist);
+    const std::string node_regular = base + "/node.regular";
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_regular.c_str()),
+                       abi::kSIfreg | 0660, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_regular.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfreg);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0640U);
+    const std::string node_plain = base + "/node.plain";
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_plain.c_str()), 0600, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_plain.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfreg);
+    const std::string node_socket = base + "/node.sock";
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_socket.c_str()),
+                       abi::kSIfsock | 0600, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(node_socket.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfsock);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/node.chr").c_str()),
+                       abi::kSIfchr | 0600, 0}),
+             -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/node.blk").c_str()),
+                       0060000U | 0600, 0}),
+             -abi::kEperm);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/node.bad").c_str()),
+                       0030000U | 0600, 0}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/missing/node").c_str()),
+                       abi::kSIfifo | 0600, 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/node.fifo"),
+                       abi::kSIfifo | 0600, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysMknodat,
+                      {dirfd_arg(abi::kAtFdcwd), 0, abi::kSIfifo | 0600, 0}),
+             -abi::kEfault);
+
+    // symlinkat creates links; readlinkat returns the raw target without
+    // following it, and normal path lookup still refuses symlinks.
+    const std::string target_path = base + "/target.txt";
+    const std::string symlink_path = base + "/link";
+    write_host_file(f.temp.data / "target.txt", "target-data");
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of("target.txt"), dirfd_arg(abi::kAtFdcwd),
+                       ptr_of(symlink_path.c_str())}),
+             0);
+    std::error_code symlink_ec;
+    const std::filesystem::path host_link_target =
+        std::filesystem::read_symlink(f.temp.data / "link", symlink_ec);
+    CHECK(!symlink_ec);
+    CHECK(host_link_target == std::filesystem::path("target.txt"));
+    char target_buffer[64];
+    std::memset(target_buffer, 0x5A, sizeof(target_buffer));
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str()),
+                       ptr_of(target_buffer), sizeof(target_buffer)}),
+             10);
+    CHECK(std::memcmp(target_buffer, "target.txt", 10) == 0);
+    CHECK_EQ(target_buffer[10], 0x5A);
+    std::memset(target_buffer, 0x5A, sizeof(target_buffer));
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str()),
+                       ptr_of(target_buffer), 4}),
+             4);
+    CHECK(std::memcmp(target_buffer, "targ", 4) == 0);
+    CHECK_EQ(target_buffer[4], 0x5A);
+    CHECK_EQ(f.invoke(abi::kSysReadlinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str()), 0, 64}),
+             -abi::kEfault);
+    CHECK_EQ(open_at(f, abi::kAtFdcwd, symlink_path.c_str(), abi::kORdonly),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str()),
+                       ptr_of(&stat_value), abi::kAtSymlinkNofollow}),
+             0);
+    CHECK_EQ(stat_value.st_mode & abi::kSIfmt, abi::kSIfLnk);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str()),
+                       ptr_of(&stat_value), 0}),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of("target.txt"), dirfd_arg(abi::kAtFdcwd),
+                       ptr_of(symlink_path.c_str())}),
+             -abi::kEexist);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of(""), dirfd_arg(abi::kAtFdcwd),
+                       ptr_of((base + "/empty_link").c_str())}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of("target.txt"), dirfd_arg(abi::kAtFdcwd),
+                       ptr_of("")}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {0, dirfd_arg(abi::kAtFdcwd), ptr_of(symlink_path.c_str())}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of("target.txt"), dirfd_arg(abi::kAtFdcwd), 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysSymlinkat,
+                      {ptr_of("target.txt"), dirfd_arg(abi::kAtFdcwd),
+                       ptr_of("/system/newlink")}),
+             -abi::kErofs);
+
+    // linkat creates hard links in writable data and rejects unsupported flags.
+    const std::string hard_path = base + "/hard.txt";
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of(hard_path.c_str()), 0}),
+             0);
+    CHECK(read_host_file(f.temp.data / "hard.txt") == std::string("target-data"));
+    abi::LinuxStat target_stat{};
+    abi::LinuxStat hard_stat{};
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       ptr_of(&target_stat), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(hard_path.c_str()),
+                       ptr_of(&hard_stat), 0}),
+             0);
+    CHECK_EQ(target_stat.st_ino, hard_stat.st_ino);
+    CHECK_EQ(target_stat.st_dev, hard_stat.st_dev);
+    CHECK_EQ(hard_stat.st_size, 11);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of(hard_path.c_str()), 0}),
+             -abi::kEexist);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/missing").c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/hard2").c_str()), 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/hard2").c_str()), 0x10}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/hard2").c_str()),
+                       abi::kAtSymlinkFollow}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/hard2").c_str()),
+                       abi::kAtEmptyPath}),
+             -abi::kEnosys);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(""),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/hard3").c_str()),
+                       abi::kAtEmptyPath}),
+             -abi::kEnosys);
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/lib/libfoo.so"),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of((base + "/system_hard").c_str()),
+                       0}),
+             -abi::kExdev);
+    CHECK_EQ(f.invoke(abi::kSysLinkat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(target_path.c_str()),
+                       dirfd_arg(abi::kAtFdcwd), ptr_of("/system/newhard"), 0}),
+             -abi::kErofs);
+}
+
+void test_chdir_modes_owners() {
+    Fixture f;
+    const std::string base = "/data/data/com.example.probe";
+    auto dirfd_arg = [](int fd) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(fd));
+    };
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+
+    // chdir/fchdir update getcwd and relative resolution.
+    const std::string sub_path = base + "/sub";
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(sub_path.c_str()), 0755}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of(sub_path.c_str())}), 0);
+    char cwd_buffer[256] = {0};
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {ptr_of(cwd_buffer), sizeof(cwd_buffer)}),
+             static_cast<std::int64_t>(sub_path.size() + 1));
+    CHECK(std::string(cwd_buffer) == sub_path);
+    const std::int64_t relative_fd =
+        open_at(f, abi::kAtFdcwd, "rel.txt", abi::kORdwr | abi::kOCreat, 0600);
+    CHECK(relative_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(relative_fd), ptr_of("rel"), 3}), 3);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(relative_fd)}), 0);
+    CHECK(read_host_file(f.temp.data / "sub" / "rel.txt") == std::string("rel"));
+    std::error_code symlink_ec;
+    std::filesystem::create_symlink("rel.txt", f.temp.data / "sub" / "slink", symlink_ec);
+    CHECK(!symlink_ec);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of("slink")}), -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of("rel.txt")}), -abi::kEnotdir);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of("/dev/null")}), -abi::kEnotdir);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of((base + "/missing").c_str())}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {0}), -abi::kEfault);
+    const std::int64_t rootfd =
+        open_at(f, abi::kAtFdcwd, "/", abi::kORdonly | abi::kODirectory);
+    const std::int64_t subfd =
+        open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe/sub",
+                abi::kORdonly | abi::kODirectory);
+    const std::int64_t relfd = open_at(f, abi::kAtFdcwd, "/data/data/com.example.probe/sub/rel.txt",
+                                       abi::kORdonly);
+    CHECK(rootfd >= 3 && subfd >= 3 && relfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFchdir, {dirfd_arg(rootfd)}), 0);
+    std::memset(cwd_buffer, 0, sizeof(cwd_buffer));
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {ptr_of(cwd_buffer), sizeof(cwd_buffer)}), 2);
+    CHECK(std::string(cwd_buffer) == std::string("/"));
+    CHECK_EQ(f.invoke(abi::kSysFchdir, {dirfd_arg(subfd)}), 0);
+    std::memset(cwd_buffer, 0, sizeof(cwd_buffer));
+    CHECK_EQ(f.invoke(abi::kSysGetcwd, {ptr_of(cwd_buffer), sizeof(cwd_buffer)}),
+             static_cast<std::int64_t>(sub_path.size() + 1));
+    CHECK(std::string(cwd_buffer) == sub_path);
+    CHECK_EQ(f.invoke(abi::kSysFchdir, {dirfd_arg(relfd)}), -abi::kEnotdir);
+    CHECK_EQ(f.invoke(abi::kSysFchdir, {9999}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of("/")}), 0);
+    if (::geteuid() != 0) {
+        const std::string noexec_path = base + "/noexec";
+        CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                          {dirfd_arg(abi::kAtFdcwd), ptr_of(noexec_path.c_str()), 0755}),
+                 0);
+        const std::int64_t noexec_fd =
+            open_at(f, abi::kAtFdcwd, noexec_path.c_str(), abi::kORdonly | abi::kODirectory);
+        CHECK(noexec_fd >= 3);
+        CHECK_EQ(f.invoke(abi::kSysFchmodat,
+                          {dirfd_arg(abi::kAtFdcwd), ptr_of(noexec_path.c_str()), 0, 0}),
+                 0);
+        CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of(noexec_path.c_str())}), -abi::kEacces);
+        CHECK_EQ(f.invoke(abi::kSysFchdir, {dirfd_arg(noexec_fd)}), -abi::kEacces);
+        CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(noexec_fd), 0755}), 0);
+        CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of(noexec_path.c_str())}), 0);
+        CHECK_EQ(f.invoke(abi::kSysChdir, {ptr_of("/")}), 0);
+        CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(noexec_fd)}), 0);
+    }
+
+    // fchmod/fchmodat/fchmodat2 on host files, directories, memfd and read-only
+    // or synthetic objects.
+    const std::string mode_path = base + "/mode.txt";
+    write_host_file(f.temp.data / "mode.txt", "mode");
+    const std::int64_t mode_fd =
+        open_at(f, abi::kAtFdcwd, mode_path.c_str(), abi::kORdwr);
+    CHECK(mode_fd >= 3);
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(mode_fd), 0640}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(mode_fd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 0640U);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {9999, 0640}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()), 0600, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()), 0644, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysNewfstatat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()),
+                       ptr_of(&stat_value), 0}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 0644U);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(mode_fd), ptr_of(""), 0600, abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(mode_fd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 0600U);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()), 0600, 0x40}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat,
+                      {dirfd_arg(mode_fd), ptr_of(""), 0600, 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd),
+                       ptr_of((base + "/missing_mode").c_str()), 0600, 0}),
+             -abi::kEnoent);
+    const std::string mode_link = base + "/modelink";
+    std::filesystem::create_symlink("mode.txt", f.temp.data / "modelink", symlink_ec);
+    CHECK(!symlink_ec);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_link.c_str()), 0600, 0}),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_link.c_str()), 0600,
+                       abi::kAtSymlinkNofollow}),
+             -abi::kEopnotsupp);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_link.c_str()), 0600, 0}),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(rootfd), 0755}), -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(subfd), 0750}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(subfd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_mode & 0777U, 0750U);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/"), 0755, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/dev/null"), 0600, 0}),
+             -abi::kErofs);
+    const std::int64_t devnull = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly);
+    CHECK(devnull >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(devnull), 0600}), -abi::kErofs);
+    const std::int64_t sys_fd =
+        open_at(f, abi::kAtFdcwd, "/system/lib/libfoo.so", abi::kORdonly);
+    CHECK(sys_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(sys_fd), 0644}), -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/lib/libfoo.so"),
+                       0644, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/lib/missing"),
+                       0644, 0}),
+             -abi::kEnoent);
+    const std::int64_t mode_memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("mode"), 0});
+    CHECK(mode_memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(mode_memfd), 0640}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(mode_memfd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode, abi::kSIfreg | 0640U);
+    CHECK_EQ(f.invoke(abi::kSysFchmodat2,
+                      {dirfd_arg(mode_memfd), ptr_of(""), 0600, abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(mode_memfd), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_mode & 07777U, 0600U);
+    const std::int64_t mode_epoll = f.invoke(abi::kSysEpollCreate1, {0});
+    CHECK(mode_epoll >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(mode_epoll), 0600}),
+             -abi::kEopnotsupp);
+
+    // fchown/fchownat: no-op ownership requests, per-kind checks and errors.
+    CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(mode_fd), 0xffffffffULL, 0xffffffffULL}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFchown, {9999, 0xffffffffULL, 0xffffffffULL}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()),
+                       0xffffffffULL, 0xffffffffULL, 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(mode_fd), ptr_of(""), 0xffffffffULL,
+                       0xffffffffULL, abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(mode_fd), ptr_of(""), 0xffffffffULL,
+                       0xffffffffULL, 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_path.c_str()),
+                       0xffffffffULL, 0xffffffffULL, 0x40}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), 0, 0xffffffffULL,
+                       0xffffffffULL, 0}),
+             -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_link.c_str()),
+                       0xffffffffULL, 0xffffffffULL, 0}),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(mode_link.c_str()),
+                       0xffffffffULL, 0xffffffffULL, abi::kAtSymlinkNofollow}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(sys_fd), 0xffffffffULL, 0xffffffffULL}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/lib/libfoo.so"),
+                       0xffffffffULL, 0xffffffffULL, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/system/lib/missing"),
+                       0xffffffffULL, 0xffffffffULL, 0}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(devnull), 0xffffffffULL, 0xffffffffULL}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/dev/null"),
+                       0xffffffffULL, 0xffffffffULL, 0}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(rootfd), 0xffffffffULL, 0xffffffffULL}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFchown,
+                      {dirfd_arg(mode_memfd), 0xffffffffULL, 0xffffffffULL}),
+             0);
+    if (::geteuid() != 0) {
+        const std::uint64_t other_uid = static_cast<std::uint64_t>(::geteuid()) + 12345ULL;
+        CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(mode_memfd), other_uid, 0xffffffffULL}),
+                 -abi::kEperm);
+        CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(mode_fd), other_uid, 0xffffffffULL}),
+                 -abi::kEperm);
+    }
+    CHECK_EQ(f.invoke(abi::kSysFchown, {dirfd_arg(mode_epoll), 0xffffffffULL, 0xffffffffULL}),
+             -abi::kEopnotsupp);
+    CHECK_EQ(f.invoke(abi::kSysFchownat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of("/"), 0xffffffffULL,
+                       0xffffffffULL, 0}),
+             -abi::kErofs);
+
+    const std::int64_t fds_to_close[] = {rootfd, subfd, relfd, mode_fd, devnull,
+                                         sys_fd, mode_memfd, mode_epoll};
+    for (std::int64_t fd : fds_to_close) {
+        if (fd >= 3) f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(fd))});
+    }
+}
+
+void test_truncate_fallocate_flock() {
+    Fixture f;
+    const std::string base = "/data/data/com.example.probe";
+    auto dirfd_arg = [](int fd) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(fd));
+    };
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+
+    // ftruncate and truncate on host files and memfd.
+    const std::string trunc_path = base + "/trunc.txt";
+    const std::int64_t fd = open_at(f, abi::kAtFdcwd, trunc_path.c_str(),
+                                    abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0600);
+    CHECK(fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(fd), ptr_of("abcdef"), 6}), 6);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(fd), 3}), 0);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {dirfd_arg(fd), 0, 0}), 0);
+    char buffer[16] = {0};
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(fd), ptr_of(buffer), sizeof(buffer)}), 3);
+    CHECK(std::memcmp(buffer, "abc", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(fd), ptr_of(buffer), sizeof(buffer)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(fd), 5}), 0);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {dirfd_arg(fd), 0, 0}), 0);
+    std::memset(buffer, 0x7F, sizeof(buffer));
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(fd), ptr_of(buffer), sizeof(buffer)}), 5);
+    CHECK(std::memcmp(buffer, "abc\0\0", 5) == 0);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(fd), static_cast<std::uint64_t>(-1)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {9999, 0}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(fd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {ptr_of(trunc_path.c_str()), 2}), 0);
+    CHECK(read_host_file(f.temp.data / "trunc.txt") == std::string("ab"));
+    CHECK_EQ(f.invoke(abi::kSysTruncate,
+                      {ptr_of(trunc_path.c_str()), static_cast<std::uint64_t>(-1)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysTruncate,
+                      {ptr_of((base + "/missing_trunc").c_str()), 2}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {ptr_of("/system/lib/libfoo.so"), 2}),
+             -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {ptr_of("/system/lib/missing"), 2}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {ptr_of("/"), 2}), -abi::kEisdir);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {ptr_of("/dev/null"), 2}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysTruncate, {0, 2}), -abi::kEfault);
+    std::error_code symlink_ec;
+    std::filesystem::create_symlink("trunc.txt", f.temp.data / "trunclink", symlink_ec);
+    CHECK(!symlink_ec);
+    CHECK_EQ(f.invoke(abi::kSysTruncate,
+                      {ptr_of((base + "/trunclink").c_str()), 2}),
+             -abi::kEloop);
+
+    const std::int64_t sys_fd =
+        open_at(f, abi::kAtFdcwd, "/system/lib/libfoo.so", abi::kORdonly);
+    CHECK(sys_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(sys_fd), 0}), -abi::kErofs);
+    int sock_pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(sock_pair)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(sock_pair[0]), 0}), -abi::kEinval);
+    int trunc_pipe[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysPipe2, {ptr_of(trunc_pipe), 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(trunc_pipe[0]), 0}),
+             -abi::kEinval);
+    const std::int64_t trunc_dir =
+        open_at(f, abi::kAtFdcwd, base.c_str(), abi::kORdonly | abi::kODirectory);
+    CHECK(trunc_dir >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(static_cast<int>(trunc_dir)), 0}),
+             -abi::kEinval);
+    const std::int64_t trunc_epoll = f.invoke(abi::kSysEpollCreate1, {0});
+    CHECK(trunc_epoll >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate,
+                      {dirfd_arg(static_cast<int>(trunc_epoll)), 0}),
+             -abi::kEinval);
+
+    const std::int64_t memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("trunc"), 0});
+    CHECK(memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(static_cast<int>(memfd)),
+                                       ptr_of("abcdef"), 6}),
+             6);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(static_cast<int>(memfd)), 3}), 0);
+    CHECK_EQ(f.invoke(abi::kSysLseek, {dirfd_arg(static_cast<int>(memfd)), 0, 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysRead, {dirfd_arg(static_cast<int>(memfd)),
+                                      ptr_of(buffer), 8}),
+             3);
+    CHECK(std::memcmp(buffer, "abc", 3) == 0);
+    CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(static_cast<int>(memfd)), 6}), 0);
+    abi::LinuxStat stat_value{};
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_size, 6);
+    std::memset(buffer, 0x7F, sizeof(buffer));
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(buffer), 3, 3}),
+             3);
+    CHECK_EQ(buffer[0], 0);
+    CHECK_EQ(buffer[1], 0);
+    CHECK_EQ(buffer[2], 0);
+
+    // fallocate modes on host files and memfd, plus validation and other kinds.
+    const std::string falloc_path = base + "/falloc.bin";
+    const std::int64_t ffd = open_at(f, abi::kAtFdcwd, falloc_path.c_str(),
+                                     abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0600);
+    CHECK(ffd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(ffd), ptr_of("hello"), 5}), 5);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0, 4096, 4096}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(ffd), ptr_of(&stat_value)}), 0);
+    CHECK(stat_value.st_size >= 8192);
+    const std::int64_t sized_before = stat_value.st_size;
+    CHECK_EQ(f.invoke(abi::kSysPread64, {dirfd_arg(ffd), ptr_of(buffer), 4, 4096}), 4);
+    CHECK_EQ(buffer[0], 0);
+    CHECK_EQ(buffer[3], 0);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(ffd), abi::kFallacKeepSize, 8192, 4096}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(ffd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_size, sized_before);
+    CHECK_EQ(f.invoke(abi::kSysPwrite64, {dirfd_arg(ffd), ptr_of("HELLO"), 5, 0}), 5);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(ffd), abi::kFallacKeepSize | abi::kFallacPunchHole,
+                       1, 3}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysPread64, {dirfd_arg(ffd), ptr_of(buffer), 5, 0}), 5);
+    CHECK(std::memcmp(buffer, "H\0\0\0O", 5) == 0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(ffd), ptr_of(&stat_value)}), 0);
+    CHECK_EQ(stat_value.st_size, sized_before);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), abi::kFallacPunchHole, 0, 1}),
+             -abi::kEopnotsupp);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0x80, 0, 1}),
+             -abi::kEopnotsupp);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0x80, 0, 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0, 0, 0}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0, 0, static_cast<std::uint64_t>(-1)}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), 0, static_cast<std::uint64_t>(-1), 1}),
+             -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(ffd), 0, 0x7fffffffffffffffULL, 2}),
+             -abi::kEfbig);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {9999, 0, 0, 1}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(ffd), abi::kFallacKeepSize, 0, 1}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(sys_fd), 0, 0, 1}), -abi::kErofs);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(sock_pair[0]), 0, 0, 1}),
+             -abi::kEnodev);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(trunc_pipe[0]), 0, 0, 1}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(trunc_pipe[1]), 0, 0, 1}),
+             -abi::kEspipe);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(trunc_pipe[0]), abi::kFallacKeepSize, 0, 1}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(static_cast<int>(trunc_dir)), 0, 0, 1}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(static_cast<int>(trunc_epoll)), 0, 0, 1}),
+             -abi::kEnodev);
+    const std::int64_t devnull = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdwr);
+    const std::int64_t devnull_ro = open_at(f, abi::kAtFdcwd, "/dev/null", abi::kORdonly);
+    CHECK(devnull >= 3 && devnull_ro >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(static_cast<int>(devnull)), 0, 0, 1}),
+             -abi::kEnodev);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(static_cast<int>(devnull_ro)), 0, 0, 1}),
+             -abi::kEbadf);
+    const std::int64_t falloc_ro = open_at(f, abi::kAtFdcwd, falloc_path.c_str(), abi::kORdonly);
+    CHECK(falloc_ro >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFallocate, {dirfd_arg(falloc_ro), abi::kFallacKeepSize, 0, 1}),
+             -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(static_cast<int>(memfd)), 0, 8, 4}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_size, 12);
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(buffer), 4, 8}),
+             4);
+    CHECK_EQ(buffer[0], 0);
+    CHECK_EQ(buffer[3], 0);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(static_cast<int>(memfd)), abi::kFallacKeepSize, 20, 4}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(&stat_value)}),
+             0);
+    CHECK_EQ(stat_value.st_size, 12);
+    CHECK_EQ(f.invoke(abi::kSysPwrite64,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of("abcdef"), 6, 0}),
+             6);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(static_cast<int>(memfd)),
+                       abi::kFallacKeepSize | abi::kFallacPunchHole, 2, 2}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {dirfd_arg(static_cast<int>(memfd)), ptr_of(buffer), 6, 0}),
+             6);
+    CHECK(std::memcmp(buffer, "ab\0\0ef", 6) == 0);
+    CHECK_EQ(f.invoke(abi::kSysFallocate,
+                      {dirfd_arg(static_cast<int>(memfd)), abi::kFallacPunchHole, 0, 1}),
+             -abi::kEopnotsupp);
+    if (::geteuid() != 0) {
+        CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(static_cast<int>(memfd)), 04755}), 0);
+        CHECK_EQ(f.invoke(abi::kSysPwrite64,
+                          {dirfd_arg(static_cast<int>(memfd)), ptr_of("z"), 1, 0}),
+                 1);
+        CHECK_EQ(f.invoke(abi::kSysFstat,
+                          {dirfd_arg(static_cast<int>(memfd)), ptr_of(&stat_value)}),
+                 0);
+        CHECK_EQ(stat_value.st_mode & 07777U, 0755U);
+        CHECK_EQ(f.invoke(abi::kSysFchmod, {dirfd_arg(static_cast<int>(memfd)), 04600}), 0);
+        CHECK_EQ(f.invoke(abi::kSysFtruncate, {dirfd_arg(static_cast<int>(memfd)), 1}), 0);
+        CHECK_EQ(f.invoke(abi::kSysFstat,
+                          {dirfd_arg(static_cast<int>(memfd)), ptr_of(&stat_value)}),
+                 0);
+        CHECK_EQ(stat_value.st_mode & 07777U, 0600U);
+    }
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(ffd)}), 0);
+
+    // flock validation, conflicts, dup sharing, blocking wake and other kinds.
+    const std::string flock_path = base + "/flock.txt";
+    write_host_file(f.temp.data / "flock.txt", "lock");
+    const std::int64_t lock1 = open_at(f, abi::kAtFdcwd, flock_path.c_str(), abi::kORdwr);
+    const std::int64_t lock2 = open_at(f, abi::kAtFdcwd, flock_path.c_str(), abi::kORdwr);
+    CHECK(lock1 >= 3 && lock2 >= 3 && lock1 != lock2);
+    auto flock_call = [&](std::int64_t target, std::int64_t operation) {
+        return f.invoke(abi::kSysFlock,
+                        {static_cast<std::uint64_t>(target),
+                         static_cast<std::uint64_t>(operation)});
+    };
+    CHECK_EQ(flock_call(lock1, 0), -abi::kEinval);
+    CHECK_EQ(flock_call(lock1, abi::kFlockSh | abi::kFlockEx), -abi::kEinval);
+    CHECK_EQ(flock_call(lock1, abi::kFlockNb), -abi::kEinval);
+    CHECK_EQ(flock_call(lock1, abi::kFlockUn | abi::kFlockSh), -abi::kEinval);
+    CHECK_EQ(flock_call(lock1, 0x10), -abi::kEinval);
+    CHECK_EQ(flock_call(9999, abi::kFlockEx | abi::kFlockNb), -abi::kEbadf);
+    CHECK_EQ(flock_call(lock1, abi::kFlockEx | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(lock2, abi::kFlockEx | abi::kFlockNb), -abi::kEagain);
+    CHECK_EQ(flock_call(lock2, abi::kFlockSh | abi::kFlockNb), -abi::kEagain);
+    CHECK_EQ(flock_call(lock1, abi::kFlockUn | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(lock2, abi::kFlockSh | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(lock1, abi::kFlockSh | abi::kFlockNb), 0);
+    const std::int64_t lock_dup = f.invoke(abi::kSysDup, {dirfd_arg(static_cast<int>(lock1))});
+    CHECK(lock_dup >= 3);
+    CHECK_EQ(flock_call(lock_dup, abi::kFlockEx | abi::kFlockNb), -abi::kEagain);
+    CHECK_EQ(flock_call(lock2, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(lock_dup, abi::kFlockEx | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(lock2, abi::kFlockSh | abi::kFlockNb), -abi::kEagain);
+    CHECK_EQ(flock_call(lock1, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(lock2, abi::kFlockSh | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(lock2, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(lock1, abi::kFlockEx | abi::kFlockNb), 0);
+    std::thread unlocker([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const std::uint64_t args[6] = {dirfd_arg(static_cast<int>(lock1)),
+                                       static_cast<std::uint64_t>(abi::kFlockUn), 0, 0, 0,
+                                       0};
+        f.layer->handle(abi::kSysFlock, args);
+    });
+    const auto wait_start = std::chrono::steady_clock::now();
+    CHECK_EQ(flock_call(lock2, abi::kFlockEx), 0);
+    const auto wait_elapsed = std::chrono::steady_clock::now() - wait_start;
+    CHECK(wait_elapsed >= std::chrono::milliseconds(5));
+    CHECK(wait_elapsed < std::chrono::seconds(2));
+    unlocker.join();
+    CHECK_EQ(flock_call(lock2, abi::kFlockUn), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(lock_dup))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(lock1))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(lock2))}), 0);
+
+    const std::string flock_dir = base + "/flockdir";
+    CHECK_EQ(f.invoke(abi::kSysMkdirat,
+                      {dirfd_arg(abi::kAtFdcwd), ptr_of(flock_dir.c_str()), 0755}),
+             0);
+    const std::int64_t dir_lock1 = open_at(f, abi::kAtFdcwd, flock_dir.c_str(),
+                                           abi::kORdonly | abi::kODirectory);
+    const std::int64_t dir_lock2 = open_at(f, abi::kAtFdcwd, flock_dir.c_str(),
+                                           abi::kORdonly | abi::kODirectory);
+    CHECK(dir_lock1 >= 3 && dir_lock2 >= 3);
+    CHECK_EQ(flock_call(dir_lock1, abi::kFlockEx | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(dir_lock2, abi::kFlockEx | abi::kFlockNb), -abi::kEagain);
+    CHECK_EQ(flock_call(dir_lock1, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(dir_lock2, abi::kFlockSh | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(dir_lock2, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(static_cast<int>(memfd), abi::kFlockEx | abi::kFlockNb), 0);
+    const std::int64_t memfd_dup =
+        f.invoke(abi::kSysDup, {dirfd_arg(static_cast<int>(memfd))});
+    CHECK(memfd_dup >= 3);
+    CHECK_EQ(flock_call(memfd_dup, abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(static_cast<int>(memfd), abi::kFlockUn), 0);
+    CHECK_EQ(flock_call(9999, 0), -abi::kEbadf);
+    CHECK_EQ(flock_call(static_cast<int>(trunc_epoll), abi::kFlockEx | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(static_cast<int>(trunc_epoll), abi::kFlockUn), 0);
+    const std::int64_t synthetic_dir =
+        open_at(f, abi::kAtFdcwd, "/", abi::kORdonly | abi::kODirectory);
+    CHECK(synthetic_dir >= 3);
+    CHECK_EQ(flock_call(static_cast<int>(synthetic_dir), abi::kFlockEx | abi::kFlockNb), 0);
+    CHECK_EQ(flock_call(static_cast<int>(synthetic_dir), abi::kFlockUn), 0);
+
+    const std::int64_t to_close[] = {sys_fd, sock_pair[0], sock_pair[1], trunc_pipe[0],
+                                     trunc_pipe[1], static_cast<int>(trunc_dir),
+                                     static_cast<int>(trunc_epoll), static_cast<int>(memfd),
+                                     static_cast<int>(memfd_dup), static_cast<int>(devnull),
+                                     static_cast<int>(devnull_ro), falloc_ro,
+                                     static_cast<int>(dir_lock1), static_cast<int>(dir_lock2),
+                                     static_cast<int>(synthetic_dir)};
+    for (std::int64_t target : to_close) {
+        if (target >= 3) f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(target))});
+    }
+}
+
+void test_sync_statfs_utimes() {
+    Fixture f;
+    const std::string base = "/data/data/com.example.probe";
+    auto dirfd_arg = [](int fd) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(fd));
+    };
+    write_host_file(f.temp.system / "lib" / "libfoo.so", "system-lib");
+    write_host_file(f.temp.data / "meta.txt", "meta");
+
+    // sync, fsync and fdatasync across file kinds.
+    const std::string sync_path = base + "/sync.bin";
+    const std::int64_t sync_fd = open_at(f, abi::kAtFdcwd, sync_path.c_str(),
+                                         abi::kORdwr | abi::kOCreat | abi::kOTrunc, 0600);
+    CHECK(sync_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysWrite, {dirfd_arg(sync_fd), ptr_of("s"), 1}), 1);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(sync_fd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(sync_fd)}), 0);
+    CHECK_EQ(f.invoke(abi::kSysSync, {}), 0);
+    const std::int64_t sync_memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("sync"), 0});
+    CHECK(sync_memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(static_cast<int>(sync_memfd))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(static_cast<int>(sync_memfd))}), 0);
+    const std::int64_t sync_dir =
+        open_at(f, abi::kAtFdcwd, base.c_str(), abi::kORdonly | abi::kODirectory);
+    const std::int64_t sync_root =
+        open_at(f, abi::kAtFdcwd, "/", abi::kORdonly | abi::kODirectory);
+    CHECK(sync_dir >= 3 && sync_root >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(static_cast<int>(sync_dir))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(static_cast<int>(sync_dir))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(static_cast<int>(sync_root))}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(static_cast<int>(sync_root))}), 0);
+    int sync_pair[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysSocketpair,
+                      {abi::kAfUnix, abi::kSockStream, 0, ptr_of(sync_pair)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(sync_pair[0])}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(sync_pair[0])}), -abi::kEinval);
+    const std::int64_t sync_epoll = f.invoke(abi::kSysEpollCreate1, {0});
+    CHECK(sync_epoll >= 3);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(static_cast<int>(sync_epoll))}),
+             -abi::kEinval);
+    int sync_pipe[2] = {-1, -1};
+    CHECK_EQ(f.invoke(abi::kSysPipe2, {ptr_of(sync_pipe), 0}), 0);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {dirfd_arg(sync_pipe[0])}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {dirfd_arg(sync_pipe[0])}), -abi::kEinval);
+    CHECK_EQ(f.invoke(abi::kSysFsync, {9999}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFdatasync, {9999}), -abi::kEbadf);
+
+    // statfs/fstatfs fields, synthetic types and validation.
+    const std::string statfs_path = base + "/meta.txt";
+    abi::LinuxStatfs fs_value{};
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {ptr_of(statfs_path.c_str()), ptr_of(&fs_value)}),
+             0);
+    CHECK(fs_value.f_bsize > 0);
+    CHECK(fs_value.f_frsize > 0);
+    CHECK(fs_value.f_namelen > 0);
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {ptr_of("/"), ptr_of(&fs_value)}), 0);
+    CHECK(fs_value.f_bsize > 0);
+    CHECK_EQ(f.invoke(abi::kSysStatfs,
+                      {ptr_of("/system/lib/libfoo.so"), ptr_of(&fs_value)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {ptr_of("/dev/null"), ptr_of(&fs_value)}), 0);
+    const std::int64_t meta_fd = open_at(f, abi::kAtFdcwd, statfs_path.c_str(), abi::kORdonly);
+    CHECK(meta_fd >= 3);
+    abi::LinuxStatfs fs_path{};
+    abi::LinuxStatfs fs_fd{};
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {ptr_of(statfs_path.c_str()), ptr_of(&fs_path)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs, {dirfd_arg(meta_fd), ptr_of(&fs_fd)}), 0);
+    CHECK_EQ(fs_fd.f_type, fs_path.f_type);
+    CHECK_EQ(fs_fd.f_bsize, fs_path.f_bsize);
+    CHECK_EQ(fs_fd.f_frsize, fs_path.f_frsize);
+    CHECK_EQ(fs_fd.f_namelen, fs_path.f_namelen);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs,
+                      {dirfd_arg(static_cast<int>(sync_dir)), ptr_of(&fs_fd)}),
+             0);
+    CHECK(fs_fd.f_bsize > 0);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs,
+                      {dirfd_arg(static_cast<int>(sync_root)), ptr_of(&fs_fd)}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs,
+                      {dirfd_arg(static_cast<int>(sync_memfd)), ptr_of(&fs_fd)}),
+             0);
+    CHECK_EQ(fs_fd.f_type, abi::kTmpfsMagic);
+    CHECK_EQ(fs_fd.f_namelen, 255);
+    CHECK(fs_fd.f_frsize > 0);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs,
+                      {dirfd_arg(static_cast<int>(sync_epoll)), ptr_of(&fs_fd)}),
+             0);
+    CHECK_EQ(fs_fd.f_type, abi::kAnonInodeMagic);
+    CHECK_EQ(fs_fd.f_namelen, 255);
+    CHECK(fs_fd.f_bsize > 0);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs,
+                      {dirfd_arg(sync_pair[0]), ptr_of(&fs_fd)}),
+             0);
+    CHECK(fs_fd.f_bsize > 0);
+    CHECK_EQ(f.invoke(abi::kSysStatfs,
+                      {ptr_of((base + "/missing_statfs").c_str()), ptr_of(&fs_value)}),
+             -abi::kEnoent);
+    CHECK_EQ(f.invoke(abi::kSysStatfs,
+                      {ptr_of("/system/lib/missing"), ptr_of(&fs_value)}),
+             -abi::kEnoent);
+    std::error_code symlink_ec;
+    std::filesystem::create_symlink("meta.txt", f.temp.data / "statfslink", symlink_ec);
+    CHECK(!symlink_ec);
+    CHECK_EQ(f.invoke(abi::kSysStatfs,
+                      {ptr_of((base + "/statfslink").c_str()), ptr_of(&fs_value)}),
+             -abi::kEloop);
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {0, ptr_of(&fs_value)}), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysStatfs, {ptr_of(statfs_path.c_str()), 0}), -abi::kEfault);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs, {9999, ptr_of(&fs_value)}), -abi::kEbadf);
+    CHECK_EQ(f.invoke(abi::kSysFstatfs, {dirfd_arg(meta_fd), 0}), -abi::kEfault);
+
+    // utimensat: explicit times, fd operations, OMIT/NOW, symlinks and errors.
+    const std::string times_path = base + "/times.txt";
+    write_host_file(f.temp.data / "times.txt", "times");
+    auto utimes = [&](std::int64_t dirfd, const char* path,
+                      const abi::LinuxTimespec* times, std::uint64_t flags) {
+        return f.invoke(abi::kSysUtimensat,
+                        {static_cast<std::uint64_t>(dirfd), ptr_of(path), ptr_of(times),
+                         flags});
+    };
+    auto stat_path = [&](const char* path, abi::LinuxStat& out) {
+        return f.invoke(abi::kSysNewfstatat,
+                        {dirfd_arg(abi::kAtFdcwd), ptr_of(path), ptr_of(&out), 0});
+    };
+    auto stat_nofollow = [&](const char* path, abi::LinuxStat& out) {
+        return f.invoke(abi::kSysNewfstatat,
+                        {dirfd_arg(abi::kAtFdcwd), ptr_of(path), ptr_of(&out),
+                         abi::kAtSymlinkNofollow});
+    };
+    abi::LinuxTimespec times[2] = {{100, 123456789}, {200, 987654321}};
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), times, 0), 0);
+    abi::LinuxStat time_stat{};
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    CHECK_EQ(time_stat.st_atime_sec, 100);
+    CHECK_EQ(time_stat.st_atime_nsec, 123456789U);
+    CHECK_EQ(time_stat.st_mtime_sec, 200);
+    CHECK_EQ(time_stat.st_mtime_nsec, 987654321U);
+    const std::int64_t time_fd =
+        open_at(f, abi::kAtFdcwd, times_path.c_str(), abi::kORdonly);
+    CHECK(time_fd >= 3);
+    abi::LinuxTimespec second_times[2] = {{110, 1}, {210, 2}};
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(time_fd), ptr_of(""), ptr_of(second_times),
+                       abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(time_fd), ptr_of(&time_stat)}), 0);
+    CHECK_EQ(time_stat.st_atime_sec, 110);
+    CHECK_EQ(time_stat.st_mtime_sec, 210);
+    abi::LinuxTimespec nullpath_times[2] = {{120, 3}, {220, 4}};
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(time_fd), 0, ptr_of(nullpath_times), 0}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(time_fd), ptr_of(&time_stat)}), 0);
+    CHECK_EQ(time_stat.st_atime_sec, 120);
+    CHECK_EQ(time_stat.st_mtime_sec, 220);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(time_fd), ptr_of(""), 0, abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat, {dirfd_arg(time_fd), ptr_of(&time_stat)}), 0);
+    CHECK(time_stat.st_atime_sec > 1000000);
+    CHECK(time_stat.st_mtime_sec > 1000000);
+    const abi::LinuxTimespec omit_atime[2] = {{0, abi::kUtimeOmit}, {300, 5}};
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    const std::int64_t keep_atime_sec = time_stat.st_atime_sec;
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), omit_atime, 0), 0);
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    CHECK_EQ(time_stat.st_atime_sec, keep_atime_sec);
+    CHECK_EQ(time_stat.st_mtime_sec, 300);
+    CHECK_EQ(time_stat.st_mtime_nsec, 5U);
+    const abi::LinuxTimespec omit_both[2] = {{11, abi::kUtimeOmit},
+                                              {11, abi::kUtimeOmit}};
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), omit_both, 0), 0);
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    CHECK_EQ(time_stat.st_atime_sec, keep_atime_sec);
+    CHECK_EQ(time_stat.st_mtime_sec, 300);
+    const abi::LinuxTimespec now_atime[2] = {{0, abi::kUtimeNow}, {400, 7}};
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), now_atime, 0), 0);
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    CHECK(time_stat.st_atime_sec > 1000000);
+    CHECK_EQ(time_stat.st_mtime_sec, 400);
+    CHECK_EQ(time_stat.st_mtime_nsec, 7U);
+    abi::LinuxTimespec bad_times[2] = {{1, 1000000000}, {2, 0}};
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), bad_times, 0), -abi::kEinval);
+    bad_times[0].tv_nsec = -1;
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), bad_times, 0), -abi::kEinval);
+    CHECK_EQ(utimes(abi::kAtFdcwd, times_path.c_str(), times, 0x40), -abi::kEinval);
+    CHECK_EQ(utimes(abi::kAtFdcwd, (base + "/missing_times").c_str(), times, 0),
+             -abi::kEnoent);
+    CHECK_EQ(utimes(9999, "", times, abi::kAtEmptyPath), -abi::kEbadf);
+    CHECK_EQ(utimes(abi::kAtFdcwd, "", times, 0), -abi::kEnoent);
+
+    const std::string time_link = base + "/timelink";
+    std::filesystem::create_symlink("times.txt", f.temp.data / "timelink", symlink_ec);
+    CHECK(!symlink_ec);
+    const abi::LinuxTimespec link_times[2] = {{500, 1}, {600, 2}};
+    CHECK_EQ(utimes(abi::kAtFdcwd, time_link.c_str(), link_times, 0), -abi::kEloop);
+    CHECK_EQ(utimes(abi::kAtFdcwd, time_link.c_str(), link_times,
+                    abi::kAtSymlinkNofollow),
+             0);
+    abi::LinuxStat link_stat{};
+    CHECK_EQ(stat_nofollow(time_link.c_str(), link_stat), 0);
+    CHECK_EQ(link_stat.st_mtime_sec, 600);
+    CHECK_EQ(link_stat.st_mtime_nsec, 2U);
+    CHECK_EQ(stat_path(times_path.c_str(), time_stat), 0);
+    CHECK_EQ(time_stat.st_mtime_sec, 400);
+    CHECK_EQ(utimes(abi::kAtFdcwd, "/system/lib/libfoo.so", times, 0), -abi::kErofs);
+    CHECK_EQ(utimes(abi::kAtFdcwd, "/system/lib/missing", times, 0), -abi::kEnoent);
+    CHECK_EQ(utimes(abi::kAtFdcwd, "/", times, 0), -abi::kErofs);
+    CHECK_EQ(utimes(abi::kAtFdcwd, "/dev/null", times, 0), -abi::kErofs);
+    const std::int64_t sys_times_fd =
+        open_at(f, abi::kAtFdcwd, "/system/lib/libfoo.so", abi::kORdonly);
+    CHECK(sys_times_fd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(sys_times_fd)), ptr_of(""),
+                       ptr_of(times), abi::kAtEmptyPath}),
+             -abi::kErofs);
+    const std::int64_t times_memfd = f.invoke(abi::kSysMemfdCreate, {ptr_of("times"), 0});
+    CHECK(times_memfd >= 3);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(""),
+                       ptr_of(link_times), abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&time_stat)}),
+             0);
+    CHECK_EQ(time_stat.st_atime_sec, 500);
+    CHECK_EQ(time_stat.st_mtime_sec, 600);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(""),
+                       ptr_of(omit_both), abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&time_stat)}),
+             0);
+    CHECK_EQ(time_stat.st_atime_sec, 500);
+    CHECK_EQ(time_stat.st_mtime_sec, 600);
+    CHECK_EQ(f.invoke(abi::kSysPwrite64,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of("x"), 1, 0}),
+             1);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&time_stat)}),
+             0);
+    CHECK_EQ(time_stat.st_atime_sec, 500);
+    CHECK(time_stat.st_mtime_sec > 1000000);
+    CHECK(time_stat.st_ctime_sec > 1000000);
+    char times_byte = 0;
+    CHECK_EQ(f.invoke(abi::kSysPread64,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&times_byte), 1, 0}),
+             1);
+    CHECK_EQ(times_byte, 'x');
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&time_stat)}),
+             0);
+    CHECK(time_stat.st_atime_sec > 1000000);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(""), 0,
+                       abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysFstat,
+                      {dirfd_arg(static_cast<int>(times_memfd)), ptr_of(&time_stat)}),
+             0);
+    CHECK(time_stat.st_atime_sec > 1000000);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(sync_epoll)), ptr_of(""),
+                       ptr_of(times), abi::kAtEmptyPath}),
+             -abi::kEopnotsupp);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(sync_pair[0]), ptr_of(""), ptr_of(times),
+                       abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(sync_dir)), ptr_of(""),
+                       ptr_of(times), abi::kAtEmptyPath}),
+             0);
+    CHECK_EQ(f.invoke(abi::kSysUtimensat,
+                      {dirfd_arg(static_cast<int>(sync_root)), ptr_of(""),
+                       ptr_of(times), abi::kAtEmptyPath}),
+             -abi::kErofs);
+
+    const std::int64_t to_close[] = {sync_fd, static_cast<int>(sync_memfd),
+                                     static_cast<int>(sync_dir),
+                                     static_cast<int>(sync_root), sync_pair[0],
+                                     sync_pair[1], static_cast<int>(sync_epoll),
+                                     sync_pipe[0], sync_pipe[1], meta_fd, time_fd,
+                                     static_cast<int>(sys_times_fd),
+                                     static_cast<int>(times_memfd)};
+    for (std::int64_t target : to_close) {
+        if (target >= 3) f.invoke(abi::kSysClose, {dirfd_arg(static_cast<int>(target))});
+    }
 }
 
 void test_time_random_process() {
@@ -2156,13 +3313,15 @@ void test_sendmsg_recvmsg() {
     abi::LinuxMsghdr huge_send = small_send;
     huge_send.msg_iov = ptr_of(&huge_send_iov);
     CHECK_EQ(sendmsg(client, &huge_send, 0), 2);
-    char huge_buffer[2] = {0};
-    abi::LinuxIovec huge_recv_iov{ptr_of(huge_buffer), 0xffffffffULL};
+    // Use heap storage so buffer + 0x7ffff000 cannot cross TASK_SIZE as a
+    // high stack address can under ASLR (which makes the host return EFAULT).
+    std::vector<char> huge_buffer(2, 0);
+    abi::LinuxIovec huge_recv_iov{ptr_of(huge_buffer.data()), 0xffffffffULL};
     abi::LinuxMsghdr huge_recv{};
     huge_recv.msg_iov = ptr_of(&huge_recv_iov);
     huge_recv.msg_iovlen = 1;
     CHECK_EQ(recvmsg(server, &huge_recv, 0), 2);
-    CHECK(std::memcmp(huge_buffer, "hi", 2) == 0);
+    CHECK(std::memcmp(huge_buffer.data(), "hi", 2) == 0);
     CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(client)}), 0);
     CHECK_EQ(f.invoke(abi::kSysClose, {static_cast<std::uint64_t>(server)}), 0);
 
@@ -3241,6 +4400,10 @@ int main() {
     test_virtual_paths();
     test_create_stat_dirs();
     test_readlinkat();
+    test_pipe_nodes_links();
+    test_chdir_modes_owners();
+    test_truncate_fallocate_flock();
+    test_sync_statfs_utimes();
     test_memfd_dup_fcntl_iovec();
     test_ioctl();
     test_time_random_process();
