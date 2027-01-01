@@ -41,7 +41,8 @@ jailbreak, or extra setup. Read `docs/product.md` before changing behavior and
 - `engine/loader`: portable C++20 loader v0 core (container metadata, guest
   ELF parsing, linking, relocations, tests).
 - `engine/syscall`: portable C++20 Linux AArch64 syscall layer v0 (memory,
-  files, futex, clocks, signals, tests).
+  files, filesystem metadata, sockets, ioctl, polling, process identity/limits,
+  signals, tests).
 
 ## Checks
 
