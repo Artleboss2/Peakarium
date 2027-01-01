@@ -14,6 +14,7 @@ namespace peakarium::syscall::linux_abi {
 
 // Syscall numbers (AArch64, asm-generic/unistd.h).
 constexpr std::uint64_t kSysGetcwd = 17;
+constexpr std::uint64_t kSysIoctl = 29;
 constexpr std::uint64_t kSysDup = 23;
 constexpr std::uint64_t kSysDup3 = 24;
 constexpr std::uint64_t kSysFcntl = 25;
@@ -238,6 +239,12 @@ constexpr std::uint32_t kEpollSupportedEvents =
     kEpollRdb | kEpollWrnorm | kEpollWrb | kEpollRdhup | kEpollOneshot |
     kEpollEt;
 constexpr std::uint32_t kMaxEpollEvents = 1U << 20;
+
+// Generic descriptor ioctl requests (asm-generic/ioctls.h).
+constexpr std::uint32_t kIoctlFionclex = 0x5450;
+constexpr std::uint32_t kIoctlFioclex = 0x5451;
+constexpr std::uint32_t kIoctlFionbio = 0x5421;
+constexpr std::uint32_t kIoctlFionread = 0x541b;
 
 // openat / fcntl flags.
 constexpr std::int32_t kAtFdcwd = -100;
