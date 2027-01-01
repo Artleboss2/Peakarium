@@ -172,10 +172,11 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   futexes, `getrandom`, process ids, `prctl` thread name, minimal signal
   mask/action state, and diagnostics for unsupported numbers. `readlinkat`
   resolves synthetic `/proc/self/cwd` and `/proc/self/fd/<n>` links (open
-  descriptors return their virtual paths; standard descriptors 0/1/2 return
-  `/dev/stdin`, `/dev/stdout`, `/dev/stderr`); existing non-symlinks return
-  `-EINVAL`, host symlinks return `-ENOSYS`, and other `/proc` entries stay
-  missing. Sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets
+  descriptors return their virtual paths, pipes report `pipe:[inode]`;
+  standard descriptors 0/1/2 return `/dev/stdin`, `/dev/stdout`,
+  `/dev/stderr`); existing non-symlinks return `-EINVAL`, host symlinks
+  return their raw target (truncated to `bufsiz`), and other `/proc` entries
+  stay missing. Sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets
   over host BSD sockets (`socket`, `bind`, `listen`, `accept`/`accept4`,
   `connect`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg`, `getsockname`,
   `getpeername`, `setsockopt`, `getsockopt`, `shutdown`, plus `read`/`write`
@@ -247,10 +248,40 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   wakeup pipe wakes blocked waits on `epoll_ctl` changes and descriptor
   closes, and epoll descriptors report no readiness in `ppoll`/`pselect6`.
   AF_UNIX pathname bind/connect and AF_UNIX
-  sendto/sendmsg destinations return `-ENOSYS`. Real signal delivery remains
+  sendto/sendmsg destinations return `-ENOSYS`. The filesystem lifecycle and
+  metadata group covers `pipe2` (`O_CLOEXEC`/`O_NONBLOCK`), `mknodat`
+  (regular/FIFO/socket nodes), `symlinkat`, `linkat` (flags 0;
+  `AT_SYMLINK_FOLLOW`/`AT_EMPTY_PATH` return `-ENOSYS`), `chdir`/`fchdir`,
+  `statfs`/`fstatfs` (120-byte AArch64 layout), `truncate`/`ftruncate`,
+  `fallocate`, `fchmod`/`fchmodat`/`fchmodat2`, `fchown`/`fchownat`,
+  `utimensat`, `flock`, `sync`, `fsync`, `fdatasync` and `umask`. Symlink
+  targets are stored raw and never followed by path lookup, so resolution
+  fails with `-ELOOP`; hard links stay inside writable data. `fallocate`
+  validates offset and length first (`-EINVAL`/`-EFBIG`), accepts mode 0,
+  `KEEP_SIZE` and `PUNCH_HOLE|KEEP_SIZE`, and returns `-EOPNOTSUPP` for other
+  modes; host files use host `fallocate` on Linux, directories return
+  `-EBADF`, sockets/epoll `-ENODEV`, and on hosts without `fallocate(2)` mode
+  0 extends via `ftruncate`, `PUNCH_HOLE` zeroes through `pwrite`, non-writable
+  descriptors return `-EBADF`, FIFOs `-ESPIPE`, other non-regular files
+  `-ENODEV` and `KEEP_SIZE` on host files returns `-ENOSYS`. `statfs` values
+  are host-dependent with guest `ST_*` flags mapped from Linux `ST_*` or
+  Darwin `MNT_*` (synthetic directories use app-data capacity, memfd reports
+  tmpfs magic, epoll anon-inode magic). `flock` uses host `flock` for host
+  files, sockets and host-backed directories; memfd, epoll and synthetic
+  directories keep per-open-description state, so independent opens of
+  synthetic directories do not conflict. `umask` starts at 0022 and masks
+  guest creation modes while preserving 07777 permission/special bits and
+  normalizing new host modes against the host umask. Memfd metadata tracks
+  read/write/truncate/fallocate/chmod/chown/utimensat changes and clears
+  setuid/setgid on non-root mutation; host-backed `chdir`/`fchdir` require
+  host execute permission. On Darwin hosts, `mknodat` regular and socket
+  nodes use `open` and `bind` fallbacks. Open descriptors to `/system`, virtual
+  devices and synthetic directories reject metadata changes with `-EROFS`;
+  path-based metadata changes on `/system` check existence first. Real signal delivery remains
   counted as unsupported; symlinks are never followed in guest mounts. The
-  socket, descriptor ioctl and polling tests run on Linux; Darwin-specific
-  `sockaddr` length fields, `SO_NOSIGPIPE` and host `FIONREAD` behavior are
+  syscall, socket, descriptor ioctl, filesystem metadata and polling tests
+  run on Linux; Darwin-specific `sockaddr` length fields, `SO_NOSIGPIPE`,
+  host `statfs` fields, `flock` on sockets and host `FIONREAD` behavior are
   compile-guarded or not exercised on a Mac or iPhone yet.
 
 ### Library conversion (build time)
