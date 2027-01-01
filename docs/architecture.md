@@ -203,7 +203,18 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   Host SIGPIPE is
   suppressed on socket sends while real signal delivery is not implemented,
   so a closed peer returns `-EPIPE` instead of terminating the runtime.
-  `mmap` on a socket descriptor returns `-EPERM`. `ppoll` supports up to
+  `mmap` on a socket descriptor returns `-EPERM`. Descriptor ioctl v0 handles
+  `FIOCLEX`/`FIONCLEX` (per-descriptor `FD_CLOEXEC`, argument ignored),
+  `FIONBIO` (a 32-bit int toggles the shared `O_NONBLOCK` flag and mirrors it
+  to host files and sockets) and `FIONREAD` (a 32-bit signed count: host
+  regular files and memfd report size minus offset, negative past the end;
+  sockets and non-regular host files use host `FIONREAD`; directories and
+  `/dev/null` return `-ENOTTY`; `/dev/random`, `/dev/urandom` and epoll return
+  `-EINVAL`). The request uses its low 32 bits; invalid fds return `-EBADF`
+  before other checks, and null `FIONBIO`/counted `FIONREAD` pointers return
+  `-EFAULT`. Unsupported requests (including network-interface and terminal
+  ioctls) return `-ENOTTY`, except on epoll and `/dev/random`/`/dev/urandom`
+  descriptors, where they return `-EINVAL`. `ppoll` supports up to
   1048576 `pollfd` entries: sockets and host files wait through host
   `poll(2)`, directory snapshots and memfd report only requested read/write
   readiness bits (`POLLIN`, `POLLRDNORM`, `POLLOUT`, `POLLWRNORM`) like
@@ -238,9 +249,9 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   AF_UNIX pathname bind/connect and AF_UNIX
   sendto/sendmsg destinations return `-ENOSYS`. Real signal delivery remains
   counted as unsupported; symlinks are never followed in guest mounts. The
-  socket and polling tests run on Linux; Darwin-specific `sockaddr` length
-  fields and `SO_NOSIGPIPE` are compile-guarded and not exercised on a Mac or
-  iPhone yet.
+  socket, descriptor ioctl and polling tests run on Linux; Darwin-specific
+  `sockaddr` length fields, `SO_NOSIGPIPE` and host `FIONREAD` behavior are
+  compile-guarded or not exercised on a Mac or iPhone yet.
 
 ### Library conversion (build time)
 
