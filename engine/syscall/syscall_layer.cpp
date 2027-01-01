@@ -21,6 +21,14 @@ OpenFile::~OpenFile() {
         ::close(host_fd);
         host_fd = -1;
     }
+    if (epoll_wake_read >= 0) {
+        ::close(epoll_wake_read);
+        epoll_wake_read = -1;
+    }
+    if (epoll_wake_write >= 0) {
+        ::close(epoll_wake_write);
+        epoll_wake_write = -1;
+    }
 }
 
 namespace {
@@ -584,6 +592,9 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
             return impl_->handle_sockets(number, arguments);
 
         // Polling and select.
+        case linux_abi::kSysEpollCreate1:
+        case linux_abi::kSysEpollCtl:
+        case linux_abi::kSysEpollPwait:
         case linux_abi::kSysPpoll:
         case linux_abi::kSysPselect6:
             return impl_->handle_polling(number, arguments);
