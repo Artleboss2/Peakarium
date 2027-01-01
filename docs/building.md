@@ -1,17 +1,19 @@
 # Building and installing on the Mac (xtool + Sideloadly)
 
-What this tree builds today: the Peakarium shell IPA with the home screen
-(milestone 0), the milestone 1 signing gate harness, and unsigned IPAs from
-an APK with the build command. Converter v0 (`tools/converter`) turns the
-probe fixture or an APK's arm64-v8a libraries into Mach-O containers;
-`peakarium signing-gate` adds the probe container to `Frameworks/` in the
-xtool-built app and zips a test IPA, and the shell reports whether `dlopen`
-loaded it. `peakarium build <apk>` stages converted libraries, `assets/` and
+What this tree builds today: the Peakarium shell IPA with its home screen,
+the milestone 1 signing gate harness, and unsigned IPAs from an APK with the
+build command or the local `peakarium desk` upload page. Converter v0
+(`tools/converter`) turns the probe fixture or an APK's arm64-v8a libraries
+into Mach-O containers; `peakarium signing-gate` adds the probe container to
+`Frameworks/` in the xtool-built app and zips a test IPA, and the shell reports
+whether `dlopen` loaded it. `peakarium build <apk>` resolves the application
+label from `resources.arsc`, stages converted libraries, `assets/` and
 `peakarium.json` and zips an unsigned IPA against a prebuilt app bundle. The
-runtime engine cores (`engine/loader`, `engine/syscall`) are tested on the
-build machine but not yet wired into the app; the full probe app does not
-exist yet. The signing gate still has to be built, signed with Sideloadly,
-and checked on the iPhone 11 as described below.
+runtime engine cores (`engine/loader`, `engine/syscall` with memory, files,
+filesystem metadata, sockets, ioctl, polling, process identity/limits and
+signals v0) are tested on the build machine but not yet wired into the app;
+the full probe app does not exist yet. The signing gate still has to be built,
+signed with Sideloadly, and checked on the iPhone 11 as described below.
 
 <p align="center">
   <img src="images/building-flow.svg" alt="Five steps: prepare the Mac, clone and check, build the shell, stage the signing gate IPA, and check on the iPhone 11" width="100%">
