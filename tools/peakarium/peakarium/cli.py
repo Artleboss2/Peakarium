@@ -17,7 +17,7 @@ from .build import (
     build_apk,
 )
 from .signgate import (
-    PROBE_BUNDLE_PATH,
+    SIGNING_GATE_LAYOUTS,
     SigningGateError,
     SigningGateReport,
     stage_signing_gate,
@@ -90,7 +90,7 @@ def format_report(report: ApkReport) -> str:
 
 def format_signing_gate_report(report: SigningGateReport) -> str:
     """Human-readable report for the staging command."""
-    probe = f"{PROBE_BUNDLE_PATH} ({format_size(report.probe_size)})"
+    probe = f"{report.probe_path} ({format_size(report.probe_size)})"
     ipa = (
         f"{report.output} ({format_size(report.output_size)}, "
         f"{report.entry_count} entries)"
@@ -100,6 +100,7 @@ def format_signing_gate_report(report: SigningGateReport) -> str:
             "Peakarium signing gate",
             f"  app         {report.app}",
             f"  fixture     {report.fixture}",
+            f"  layout      {report.layout}",
             f"  probe       {probe}",
             f"  ipa         {ipa}",
             "  next        drag the IPA into Sideloadly, sign it, and install it on the iPhone 11",
@@ -182,7 +183,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     signing_gate_parser = subparsers.add_parser(
         "signing-gate",
-        help="Stage the milestone 1 signing-gate IPA with Frameworks/libprobe.dylib.",
+        help=(
+            "Stage the milestone 1 signing-gate IPA with the probe as "
+            "Frameworks/libprobe.dylib or Frameworks/libprobe.framework/libprobe."
+        ),
     )
     signing_gate_parser.add_argument(
         "--app",
@@ -207,6 +211,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=_REPO_ROOT / "xtool" / "Peakarium-signing-gate.ipa",
         help="unsigned IPA to write (default: %(default)s).",
+    )
+    signing_gate_parser.add_argument(
+        "--layout",
+        choices=SIGNING_GATE_LAYOUTS,
+        default="loose",
+        help=(
+            "probe packaging: loose Frameworks/libprobe.dylib (default) or "
+            "framework Frameworks/libprobe.framework/libprobe fallback."
+        ),
     )
     desk_parser = subparsers.add_parser(
         "desk",
@@ -291,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
                 fixture=args.fixture,
                 converter=args.converter,
                 output=args.output,
+                layout=args.layout,
             )
         except (SigningGateError, OSError) as error:
             print(f"peakarium: {error}", file=sys.stderr)
