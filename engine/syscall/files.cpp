@@ -269,10 +269,26 @@ std::int64_t resolve_path(Impl& impl, int dirfd, const std::string& raw,
 }
 
 int lowest_free_fd_locked(Impl& impl, int minimum) {
-    for (int fd = minimum; fd < 1048576; ++fd) {
+    if (minimum < 0) return -1;
+    int maximum = 1048576;
+    const std::uint64_t limit =
+        impl.rlimits[linux_abi::kRlimitNofile].rlim_cur;
+    if (limit != linux_abi::kRlimInfinity) {
+        if (limit < static_cast<std::uint64_t>(maximum)) {
+            maximum = static_cast<int>(limit);
+        }
+    }
+    for (int fd = minimum; fd < maximum; ++fd) {
         if (impl.fds.find(fd) == impl.fds.end()) return fd;
     }
     return -1;
+}
+
+bool fd_number_out_of_limit(const Impl& impl, int fd) {
+    const std::uint64_t limit =
+        impl.rlimits[linux_abi::kRlimitNofile].rlim_cur;
+    return limit != linux_abi::kRlimInfinity &&
+           static_cast<std::uint64_t>(fd) >= limit;
 }
 
 void close_fd_locked(Impl& impl, int fd) {
@@ -381,8 +397,8 @@ std::int64_t stat_resolved(Impl& impl, const ResolvedPath& resolved, bool nofoll
     return 0;
 }
 
-void touch_mem_metadata_locked(OpenFile& file, bool atime, bool mtime, bool ctime,
-                               bool clear_special) {
+void touch_mem_metadata_locked(Impl& impl, OpenFile& file, bool atime, bool mtime,
+                               bool ctime, bool clear_special) {
     linux_abi::LinuxTimespec now{};
     if (current_timespec(linux_abi::kClockRealtime, now) == 0) {
         if (atime) {
@@ -398,7 +414,7 @@ void touch_mem_metadata_locked(OpenFile& file, bool atime, bool mtime, bool ctim
             file.mem_ctime_nsec = static_cast<std::uint64_t>(now.tv_nsec);
         }
     }
-    if (clear_special && ::geteuid() != 0) {
+    if (clear_special && impl.euid != 0) {
         file.mem_mode &= ~(linux_abi::kSIsuid | linux_abi::kSIsgid);
     }
 }
@@ -422,7 +438,7 @@ std::int64_t do_read(Impl& impl, int fd, std::uint64_t buffer, std::size_t count
         }
         file->mem_pos += take;
         if (take > 0) {
-            touch_mem_metadata_locked(*file, true, false, false, false);
+            touch_mem_metadata_locked(impl, *file, true, false, false, false);
         }
         return static_cast<std::int64_t>(take);
     }
@@ -456,7 +472,7 @@ std::int64_t do_write(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
         }
         file->mem_pos = end;
         if (count > 0) {
-            touch_mem_metadata_locked(*file, false, true, true, true);
+            touch_mem_metadata_locked(impl, *file, false, true, true, true);
         }
         return static_cast<std::int64_t>(count);
     }
@@ -497,7 +513,7 @@ std::int64_t do_pread(Impl& impl, int fd, std::uint64_t buffer, std::size_t coun
             std::memcpy(destination, file->mem_data.data() + start, take);
         }
         if (take > 0) {
-            touch_mem_metadata_locked(*file, true, false, false, false);
+            touch_mem_metadata_locked(impl, *file, true, false, false, false);
         }
         return static_cast<std::int64_t>(take);
     }
@@ -535,7 +551,7 @@ std::int64_t do_pwrite(Impl& impl, int fd, std::uint64_t buffer, std::size_t cou
             std::memcpy(file->mem_data.data() + start, source, count);
         }
         if (count > 0) {
-            touch_mem_metadata_locked(*file, false, true, true, true);
+            touch_mem_metadata_locked(impl, *file, false, true, true, true);
         }
         return static_cast<std::int64_t>(count);
     }
@@ -1122,6 +1138,7 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         if (oldfd == newfd) return -linux_abi::kEinval;
         if (newfd < 0) return -linux_abi::kEbadf;
         std::lock_guard<std::mutex> lock(mutex);
+        if (fd_number_out_of_limit(*this, newfd)) return -linux_abi::kEbadf;
         const auto iterator = fds.find(oldfd);
         if (iterator == fds.end()) return -linux_abi::kEbadf;
         close_fd_locked(*this, newfd);
@@ -1141,6 +1158,9 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         if (command == linux_abi::kFDupfd || command == linux_abi::kFDupfdCloexec) {
             if (static_cast<std::int64_t>(argument) < 0 ||
                 argument > static_cast<std::uint64_t>(INT_MAX)) {
+                return -linux_abi::kEinval;
+            }
+            if (fd_number_out_of_limit(*this, static_cast<int>(argument))) {
                 return -linux_abi::kEinval;
             }
             const int newfd = lowest_free_fd_locked(*this, static_cast<int>(argument));
@@ -1372,8 +1392,11 @@ std::int64_t Impl::handle_files(std::uint64_t number, const std::uint64_t* args)
         file->kind = OpenFile::Kind::Memfd;
         file->virtual_path = "/memfd:" + name;
         file->linux_flags = linux_abi::kORdwr;
-        file->mem_uid = static_cast<std::uint32_t>(::getuid());
-        file->mem_gid = static_cast<std::uint32_t>(::getgid());
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            file->mem_uid = fsuid;
+            file->mem_gid = fsgid;
+        }
         linux_abi::LinuxTimespec now{};
         if (current_timespec(linux_abi::kClockRealtime, now) == 0) {
             file->mem_atime_sec = now.tv_sec;
