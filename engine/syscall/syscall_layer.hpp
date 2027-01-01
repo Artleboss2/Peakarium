@@ -69,6 +69,19 @@ struct SyscallConfig {
 ///   data is not implemented, so sendmsg with a non-empty msg_controllen
 ///   returns -EFAULT when msg_control is null and -ENOSYS otherwise, while
 ///   recvmsg ignores its control buffer. mmap on a socket fd returns -EPERM.
+///   ioctl v0 handles FIOCLEX/FIONCLEX (per-descriptor FD_CLOEXEC; the
+///   argument is ignored), FIONBIO (reads a 32-bit int; nonzero sets
+///   O_NONBLOCK and zero clears it on the shared open file description, and
+///   host files/sockets also receive host O_NONBLOCK) and FIONREAD (writes a
+///   32-bit signed byte count: host regular files and memfd report size minus
+///   offset, negative past the end; sockets and non-regular host files use
+///   host FIONREAD; directories and /dev/null return -ENOTTY; /dev/random,
+///   /dev/urandom and epoll return -EINVAL). The request uses its low 32 bits;
+///   invalid fds return -EBADF before other checks. Unsupported requests
+///   (including network-interface and terminal ioctls) return -ENOTTY, except
+///   on epoll and the /dev/random and /dev/urandom descriptors where they
+///   return -EINVAL. A null FIONBIO pointer returns -EFAULT, and FIONREAD returns
+///   -EFAULT for a null output once the descriptor type has a count.
 ///   ppoll supports up to 1048576 pollfd entries: socket and
 ///   host-file descriptors wait on host poll(2), directory snapshots and
 ///   memfd report only requested read/write readiness bits (POLLIN,
