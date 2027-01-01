@@ -42,9 +42,57 @@ struct SyscallConfig {
 /// - mremap supports private anonymous mappings only (grow with
 ///   MREMAP_MAYMOVE, shrink in place); shared, file-backed, MREMAP_FIXED and
 ///   MREMAP_DONTUNMAP forms return -ENOSYS directly;
-/// - readlinkat resolves only synthetic /proc/self/cwd and /proc/self/fd/<n>
-///   links (open descriptors return their virtual paths); host symlinks
-///   return -ENOSYS and existing non-symlinks return -EINVAL;
+/// - readlinkat resolves synthetic /proc/self/cwd and /proc/self/fd/<n>
+///   links (open descriptors return their virtual paths, pipes report
+///   pipe:[inode]); host symlinks return their raw target without following
+///   it (truncated to bufsiz); existing non-symlinks return -EINVAL;
+/// - filesystem lifecycle and metadata v0 adds pipe2 (O_CLOEXEC and
+///   O_NONBLOCK only; other flags and a null fd array fail with -EINVAL and
+///   -EFAULT), mknodat (regular, FIFO and socket nodes in writable data;
+///   device nodes return -EPERM and malformed types -EINVAL; on Darwin hosts
+///   regular and socket nodes use open and bind fallbacks), symlinkat
+///   (targets are stored raw and never followed by path lookup), linkat
+///   (flags 0 only; AT_SYMLINK_FOLLOW and AT_EMPTY_PATH return -ENOSYS and
+///   unknown flags -EINVAL), chdir/fchdir (guest cwd is the stored virtual
+///   path; fchdir needs a directory descriptor; host-backed directories also
+///   require host execute permission), statfs/fstatfs (120-byte
+///   AArch64 struct; host-backed paths report host values with guest ST_*
+///   flags mapped from Linux ST_* or Darwin MNT_*; synthetic directories use
+///   app-data capacity; memfd reports
+///   tmpfs magic and epoll anon-inode magic), truncate/ftruncate (host files
+///   use host truncate; memfd resizes with zero fill and preserves offset),
+///   fallocate (validates offset and length first with -EINVAL and -EFBIG;
+///   accepts mode 0, KEEP_SIZE and PUNCH_HOLE|KEEP_SIZE, and returns
+///   -EOPNOTSUPP for other modes or PUNCH_HOLE without KEEP_SIZE; host files
+///   use host fallocate on Linux so pipe/device access errors stay host
+///   errors, directories return -EBADF and sockets/epoll -ENODEV; memfd is
+///   emulated; without host fallocate(2), mode 0 extends via ftruncate,
+///   PUNCH_HOLE zeroes via pwrite, non-writable descriptors return -EBADF,
+///   FIFOs -ESPIPE, other non-regular files -ENODEV and KEEP_SIZE host files
+///   return -ENOSYS), fchmod/fchmodat/
+///   fchmodat2 (the legacy fchmodat ignores its fourth argument; fchmodat2
+///   accepts AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH; a symlink returns
+///   -EOPNOTSUPP with AT_SYMLINK_NOFOLLOW and -ELOOP otherwise),
+///   fchown/fchownat (AT_SYMLINK_NOFOLLOW uses lchown; memfd ownership changes
+///   only to the caller's effective uid/gid unless root and clears setuid/
+///   setgid bits on non-root changes), utimensat
+///   (explicit times, UTIME_NOW, UTIME_OMIT, a NULL pathname as futimens,
+///   AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH; socket descriptors return 0 and
+///   epoll returns -EOPNOTSUPP), flock (host files, sockets and host-backed
+///   directories use host flock; memfd, epoll and synthetic directories keep
+///   local per-open-description state, so independent opens of synthetic
+///   directories do not conflict), sync, fsync and fdatasync (memfd and
+///   synthetic directories succeed as no-ops; sockets and epoll return
+///   -EINVAL), and umask (starts at 0022 and masks guest creation modes for
+///   openat, mkdirat and mknodat; created modes keep 07777 permission and
+///   special bits and are normalized against the host umask). Memfd atime,
+///   mtime and ctime update on read, write, truncate, fallocate, chmod, chown
+///   and utimensat, and non-root writes, truncates, allocations and chown
+///   clear its setuid/setgid bits. Open descriptors to /system, virtual devices and synthetic
+///   directories reject metadata changes with -EROFS; path-based metadata
+///   changes on /system check existence first and return -EROFS. Host socket
+///   chmod/chown follow host calls; utimensat on a socket succeeds without
+///   changing host metadata;
 /// - sockets v0 covers AF_INET/AF_INET6 stream and datagram sockets through
 ///   host BSD sockets (socket, bind, listen, accept/accept4, connect, sendto,
 ///   recvfrom, sendmsg, recvmsg, getsockname, getpeername, setsockopt,
