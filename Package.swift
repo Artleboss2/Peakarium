@@ -7,7 +7,7 @@ let package = Package(
     name: "Peakarium",
     platforms: [.iOS("26.0"), .macOS(.v14)],
     products: [
-        .executable(name: "Peakarium", targets: ["Peakarium"]),
+        .library(name: "Peakarium", targets: ["Peakarium"]),
         .library(name: "PeakariumCore", targets: ["PeakariumCore"]),
     ],
     targets: [
@@ -15,7 +15,7 @@ let package = Package(
             name: "PeakariumCore",
             path: "Sources/PeakariumCore"
         ),
-        .executableTarget(
+        .target(
             name: "Peakarium",
             dependencies: ["PeakariumCore"],
             path: "Sources/Peakarium"
