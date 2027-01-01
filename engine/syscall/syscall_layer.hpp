@@ -161,8 +161,61 @@ struct SyscallConfig {
 ///   no readiness in ppoll/pselect6; AF_UNIX pathname bind/connect and AF_UNIX sendto/sendmsg
 ///   destinations return -ENOSYS directly; recvmsg still reports AF_UNIX
 ///   source addresses;
-/// - real signal delivery is not implemented and returns -ENOSYS (counted
-///   when it reaches the default dispatcher);
+/// - process identity, credentials and limits v0: getuid/geteuid/getgid/
+///   getegid, getresuid/getresgid, setuid/setgid, setreuid/setregid,
+///   setresuid/setresgid, setfsuid/setfsgid, getgroups/setgroups,
+///   getpgid/setpgid, getsid/setsid, getrlimit/setrlimit/prlimit64,
+///   getrusage, times and getcpu. Credentials start from the host real and
+///   effective IDs (saved IDs equal effective, supplementary groups empty);
+///   they are virtual (uid 0 acts as root for credential checks). Saved-ID
+///   transitions follow Linux (setresuid always sets fsuid to the new euid;
+///   setreuid updates suid when the real ID is supplied or the new effective
+///   ID differs from the old real ID, and also sets fsuid to the new euid;
+///   group calls use the same rules), while setfsuid/setfsgid return the
+///   previous fsuid/fsgid. The guest is one process/process-group/session
+///   (pgid = sid = pid), so setsid returns -EPERM and setpgid accepts only
+///   the self pgroup. Limits start from the host rlimits on Linux and from
+///   synthetic defaults (NOFILE 1024/4096, STACK 8 MiB, others unlimited) on
+///   other hosts. Only RLIMIT_NOFILE is enforced (descriptor creation fails
+///   with -EMFILE); other limits are stored, reported and permission-checked.
+///   getrusage uses host rusage (RUSAGE_SELF/CHILDREN, and RUSAGE_THREAD where
+///   the host defines it); times uses host times(2); getcpu reports CPU 0,
+///   node 0. prctl adds PR_SET/GET_DUMPABLE, PR_SET/GET_PDEATHSIG and
+///   PR_SET/GET_NO_NEW_PRIVS (state only; no parent-death notification);
+///   unknown options still return -ENOSYS. Guest credentials drive memfd
+///   ownership creation and memfd chown checks; host-backed files keep host
+///   ownership.
+/// - signals v0 delivers handlers synchronously on the owner thread at
+///   syscall boundaries (after the syscall result is computed). It covers
+///   rt_sigaction, rt_sigprocmask, rt_sigpending, rt_sigsuspend,
+///   rt_sigtimedwait, sigaltstack, kill, tkill, tgkill, rt_sigqueueinfo and
+///   rt_tgsigqueueinfo (self-targeted queueinfo preserves the user's siginfo
+///   payload including si_errno/si_pid/si_uid/si_value, accepts any si_code,
+///   and only replaces si_signo; rt_sigqueueinfo accepts only the positive
+///   self pid). Standard signals coalesce; realtime signals 32..64 queue FIFO
+///   with per-record payloads. SIGKILL/SIGSTOP cannot be caught or blocked;
+///   SIG_IGN discards at generation; SIGCONT resumes a stopped guest before
+///   disposition handling even when ignored or blocked; default-ignore
+///   (SIGCHLD, SIGCONT, SIGURG, SIGWINCH) and default-stop (SIGSTOP, SIGTSTP,
+///   SIGTTIN, SIGTTOU) actions are emulated; other default actions set
+///   terminated() with termination_signal(). A handled signal blocks itself
+///   plus sa_mask (unless SA_NODEFER), restores the previous mask after the
+///   handler, honors SA_RESETHAND and SA_SIGINFO, and passes a zeroed
+///   ucontext/register frame with uc_stack and uc_sigmask. CAVEATS: the
+///   handler is a direct host-ABI function call on the current host stack,
+///   not a Linux rt_sigframe; rt_sigreturn is not dispatched; SA_ONSTACK
+///   and the sigaltstack contents are stored and reported but the handler
+///   does not switch stacks; mcontext registers are zero; SA_RESTART and
+///   SA_RESTORER are stored but not interpreted. No syscall is restarted or
+///   interrupted asynchronously by signal delivery (blocked ppoll/pselect6/
+///   epoll_pwait/nanosleep still only validate signal masks; sigsuspend and
+///   sigtimedwait observe pending signals, and sigtimedwait returns -EINTR
+///   when an unblocked handled/fatal/stop signal outside its wait set arrives
+///   so boundary delivery runs it; its timeout is clamped to the steady-clock
+///   maximum). Host SIGPIPE on socket sends stays suppressed; EPIPE is not converted
+///   into a guest SIGPIPE in v0. Once terminated() is set, the runtime must
+///   stop the guest; the layer suppresses further handlers and queues no
+///   more signals (kill returns -ESRCH);
 /// - guest pointers are host addresses in the runtime model; null and
 ///   overflow are rejected with -EFAULT, arbitrary bad pointers are not
 ///   probed.
@@ -184,6 +237,16 @@ public:
 
     /// Number of threads currently waiting in futex(2). Test/diagnostic hook.
     std::size_t futex_waiter_count() const;
+
+    /// Set after a fatal default-action signal was delivered to the guest.
+    /// The runtime must stop guest execution when this becomes true.
+    bool terminated() const;
+    std::int32_t termination_signal() const;
+
+    /// Set when a default-stop signal (SIGSTOP/SIGTSTP/SIGTTIN/SIGTTOU)
+    /// stopped the guest, and cleared by SIGCONT.
+    bool stopped() const;
+    std::int32_t stop_signal() const;
 
 private:
     std::unique_ptr<SyscallImpl> impl_;
