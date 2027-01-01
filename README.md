@@ -28,12 +28,15 @@ convert · stage · package) → unsigned IPA`; `peakarium desk` serves the same
 build from a local page.
 The device side runs on the iPhone 11: `IPA → Sideloadly → Peakarium shell →
 runtime → converted libraries`.
-Milestone 1 is active: converter v0, the signing gate harness, `peakarium
+Milestone 1 is active: converter v0, the signing gate harness (loose
+`Frameworks/libprobe.dylib` or `--layout framework` fallback), `peakarium
 build` (with `resources.arsc` label resolution), the local `peakarium desk`
-upload page, and the loader/syscall v0 cores exist. The syscall core covers
-memory, files, filesystem metadata, sockets, ioctl, polling, process
-identity/limits and signals v0; guest system, runtime wiring and the probe app
-are still planned.
+upload page, the loader/syscall v0 cores, and the portable Guest System v0
+core exist. The syscall core covers memory, files, filesystem metadata,
+sockets, ioctl, polling, process identity/limits and signals v0; the guest
+core provides host-backed fronts tested on the build machine (not Bionic, not
+ANGLE/Metal, not wired into the app). Bionic/ANGLE integration, runtime wiring
+and the probe app are still to do.
 
 ## Roadmap at a glance
 
@@ -60,7 +63,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 | [`tools/converter`](tools/converter) | C++20 converter v0: ELF → Mach-O container |
 | [`Tests/PeakariumCoreTests`](Tests/PeakariumCoreTests) | XCTest suite and its launch-state graph |
 | [`docs`](docs) | product, architecture, roadmap and container format |
-| `engine/` | runtime cores: loader v0 and syscall v0 (files, sockets, polling, process identity/limits, signals); guest system, JVM, graphics planned |
+| `engine/` | runtime cores: loader v0, syscall v0 (files, sockets, polling, process identity/limits, signals), Guest System v0 core (`engine/guest`); JVM, graphics planned |
 
 ## Run the checks
 
@@ -70,6 +73,7 @@ python3 -m unittest discover -s tools/peakarium/tests -t tools/peakarium  # CLI
 make -C tools/converter test                                            # converter v0 (C++20)
 make -C engine/loader test                                              # loader v0 core (C++20)
 make -C engine/syscall test                                             # syscall layer v0 core (C++20)
+make -C engine/guest test                                               # Guest System v0 core (C++20)
 ```
 
 ## Status
@@ -77,20 +81,23 @@ make -C engine/syscall test                                             # syscal
 Milestone 0 is done: repository structure, specifications, the app shell, and
 the first build-time tool (`peakarium inspect`). Milestone 1 (Probe) has
 started with the build-time converter v0, the signing gate harness
-(`peakarium signing-gate` stages a test IPA with a converted container in
-`Frameworks/`, and the shell reports whether dyld loaded it), `peakarium
-build <apk>` (resolves the application label from `resources.arsc` when
-needed, converts arm64 libraries, stages assets and `peakarium.json`, zips an
-unsigned IPA from a prebuilt app bundle), the local `peakarium desk` upload
-page (choose an APK in the browser, download the unsigned IPA), and the
-portable loader and syscall cores v0 in `engine/loader` and `engine/syscall`
-(the syscall core includes files, filesystem metadata, sockets, ioctl,
-polling, process identity/limits and signals v0). All of these are tested
-here; the signing gate still has to be built with
-xtool, signed with Sideloadly and run on the iPhone 11, and the engine cores
-are not yet wired into the app. The guest system, the probe app and the
-runtime start do not exist yet, so the base IPA built from this tree is still
-the shell showing the Peakarium home screen.
+(`peakarium signing-gate` stages a test IPA with `Frameworks/libprobe.dylib` by
+default or `Frameworks/libprobe.framework/libprobe` with `--layout framework`,
+and the shell reports whether dyld loaded it), `peakarium build <apk>`
+(resolves the application label from `resources.arsc` when needed, converts
+arm64 libraries, stages assets and `peakarium.json`, zips an unsigned IPA from
+a prebuilt app bundle), the local `peakarium desk` upload page (choose an APK
+in the browser, download the unsigned IPA), and the portable cores v0 in
+`engine/loader`, `engine/syscall` (files, filesystem metadata, sockets, ioctl,
+polling, process identity/limits and signals v0) and `engine/guest` (Guest
+System v0 core with host-backed libc/libm subset, liblog, assets, EGL/GLES2
+subset, AAudio and OpenSL ES fronts). All of these are tested here; the
+signing gate still has to be built with xtool, signed with Sideloadly and run
+on the iPhone 11, and the engine cores are not yet wired into the app. The
+Guest System v0 core is not Bionic and does not include ANGLE/Metal,
+`CAMetalLayer` or `AVAudioEngine`; the probe app and runtime start do not
+exist yet, so the base IPA built from this tree is still the shell showing the
+Peakarium home screen.
 
 ## Documentation
 
