@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Process, thread, time, futex and signal syscalls (v0, one guest thread).
+// Process, thread, time, futex and prctl syscalls (v0, one guest thread).
 
 #include "internal.hpp"
 
@@ -365,72 +365,51 @@ std::int64_t Impl::handle_process(std::uint64_t number, const std::uint64_t* arg
             std::lock_guard<std::mutex> lock(mutex);
             return write_guest_block(args[1], thread_name, sizeof(thread_name));
         }
+        if (option == linux_abi::kPrSetDumpable) {
+            if (args[1] != 0 && args[1] != 1) return -linux_abi::kEinval;
+            std::lock_guard<std::mutex> lock(mutex);
+            dumpable = static_cast<std::int32_t>(args[1]);
+            return 0;
+        }
+        if (option == linux_abi::kPrGetDumpable) {
+            std::lock_guard<std::mutex> lock(mutex);
+            return dumpable;
+        }
+        if (option == linux_abi::kPrSetPdeathsig) {
+            const std::int64_t signal = static_cast<std::int64_t>(args[1]);
+            if (signal < 0 || signal > static_cast<std::int64_t>(linux_abi::kNsig)) {
+                return -linux_abi::kEinval;
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            pdeathsig = static_cast<std::int32_t>(signal);
+            return 0;
+        }
+        if (option == linux_abi::kPrGetPdeathsig) {
+            if (args[1] == 0) return -linux_abi::kEfault;
+            std::int32_t signal = 0;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                signal = pdeathsig;
+            }
+            return write_guest(args[1], signal);
+        }
+        if (option == linux_abi::kPrSetNoNewPrivs) {
+            if (args[1] != 1 || args[2] != 0 || args[3] != 0 || args[4] != 0) {
+                return -linux_abi::kEinval;
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            no_new_privs = true;
+            return 0;
+        }
+        if (option == linux_abi::kPrGetNoNewPrivs) {
+            std::lock_guard<std::mutex> lock(mutex);
+            return no_new_privs ? 1 : 0;
+        }
         return -linux_abi::kEnosys;
     }
 
     if (number == linux_abi::kSysFutex) {
         return handle_futex(*this, args);
-    }
-
-    if (number == linux_abi::kSysRtSigaction) {
-        const std::uint64_t signal = args[0];
-        const std::uint64_t action_address = args[1];
-        const std::uint64_t old_action_address = args[2];
-        const std::uint64_t sigset_size = args[3];
-        if (signal == 0 || signal > linux_abi::kNsig) return -linux_abi::kEinval;
-        if (sigset_size != sizeof(std::uint64_t)) return -linux_abi::kEinval;
-        linux_abi::LinuxSigaction new_action{};
-        if (action_address != 0) {
-            const std::int64_t read_error = read_guest(action_address, new_action);
-            if (read_error != 0) return read_error;
-            if (signal == linux_abi::kSigkill || signal == linux_abi::kSigstop) {
-                return -linux_abi::kEinval;
-            }
-        }
-        std::lock_guard<std::mutex> lock(mutex);
-        const linux_abi::LinuxSigaction previous = sigactions[signal];
-        if (action_address != 0) sigactions[signal] = new_action;
-        if (old_action_address != 0) {
-            const std::int64_t write_error = write_guest(old_action_address, previous);
-            if (write_error != 0) return write_error;
-        }
-        return 0;
-    }
-
-    if (number == linux_abi::kSysRtSigprocmask) {
-        const std::int32_t how = static_cast<std::int32_t>(args[0]);
-        const std::uint64_t set_address = args[1];
-        const std::uint64_t old_set_address = args[2];
-        const std::uint64_t sigset_size = args[3];
-        if (sigset_size != sizeof(std::uint64_t)) return -linux_abi::kEinval;
-        if (how != linux_abi::kSigBlock && how != linux_abi::kSigUnblock &&
-            how != linux_abi::kSigSetmask) {
-            return -linux_abi::kEinval;
-        }
-        std::uint64_t incoming = 0;
-        if (set_address != 0) {
-            const std::int64_t read_error = read_guest(set_address, incoming);
-            if (read_error != 0) return read_error;
-        }
-        std::lock_guard<std::mutex> lock(mutex);
-        if (old_set_address != 0) {
-            const std::int64_t write_error = write_guest(old_set_address, sigmask);
-            if (write_error != 0) return write_error;
-        }
-        if (set_address != 0) {
-            if (how == linux_abi::kSigBlock) {
-                sigmask |= incoming;
-            } else if (how == linux_abi::kSigUnblock) {
-                sigmask &= ~incoming;
-            } else {
-                sigmask = incoming;
-            }
-            const std::uint64_t unblockable =
-                (1ULL << (linux_abi::kSigkill - 1)) |
-                (1ULL << (linux_abi::kSigstop - 1));
-            sigmask &= ~unblockable;
-        }
-        return 0;
     }
 
     return -linux_abi::kEnosys;
