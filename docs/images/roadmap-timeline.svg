@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
   <title id="title">Peakarium roadmap</title>
-  <desc id="desc">Five milestones: foundation done; Probe in progress with converter v0, build CLI and desk v0, and loader and syscall v0 cores done; signing gate and probe runtime next; Unity host, Brawl Stars and Peak planned.</desc>
+  <desc id="desc">Five milestones: foundation done; Probe in progress with converter v0, build CLI and desk v0, loader and syscall v0 cores and guest system v0 core done; signing gate harness and probe runtime next; Unity host, Brawl Stars and Peak planned.</desc>
   <rect width="1200" height="620" fill="#FFFFFF"/>
   <g font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" fill="#0B0B0B">
 
@@ -44,17 +44,18 @@
     <text x="306" y="257" font-size="12">Build CLI + desk</text>
     <text x="463" y="257" font-size="10" fill="#666666" text-anchor="end">done</text>
     <circle cx="294" cy="277" r="3.4" fill="#0B0B0B"/>
-    <text x="306" y="281" font-size="12">Loader/syscall v0</text>
+    <text x="306" y="281" font-size="11.4">Loader/syscall/guest</text>
     <text x="463" y="281" font-size="10" fill="#666666" text-anchor="end">cores</text>
     <circle cx="294" cy="301" r="3.4" fill="#E8590C"/>
     <text x="306" y="305" font-size="12" font-weight="700">Signing gate</text>
-    <text x="463" y="305" font-size="10" font-weight="700" fill="#E8590C" text-anchor="end">next</text>
-    <circle cx="294" cy="325" r="3.2" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.3"/>
-    <text x="306" y="329" font-size="12" fill="#555555">Guest system v0</text>
+    <text x="463" y="305" font-size="10" font-weight="700" fill="#E8590C" text-anchor="end">harness</text>
+    <circle cx="294" cy="325" r="3.4" fill="#0B0B0B"/>
+    <text x="306" y="329" font-size="11.6">Guest system v0</text>
+    <text x="463" y="329" font-size="10" fill="#666666" text-anchor="end">core</text>
     <circle cx="294" cy="349" r="3.2" fill="#FFFFFF" stroke="#8F8F8F" stroke-width="1.3"/>
     <text x="306" y="353" font-size="12" fill="#555555">Probe IPA on iPhone</text>
-    <text x="287" y="392" font-size="10.4" fill="#555555">Build CLI + cores v0 on main</text>
-    <text x="287" y="410" font-size="10" fill="#777777">Signing gate + probe runtime next</text>
+    <text x="287" y="392" font-size="10.4" fill="#555555">Build CLI + runtime cores v0 on main</text>
+    <text x="287" y="410" font-size="10" fill="#777777">iPhone check + probe runtime next</text>
 
     <!-- M2 -->
     <rect x="498" y="136" width="204" height="330" rx="12" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
