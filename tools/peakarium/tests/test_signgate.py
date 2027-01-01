@@ -13,8 +13,11 @@ from pathlib import Path
 
 from peakarium.cli import main
 from peakarium.signgate import (
+    FRAMEWORK_INFO_PLIST,
+    FRAMEWORK_PROBE_BUNDLE_PATH,
     PROBE_BUNDLE_PATH,
     SigningGateError,
+    probe_bundle_path,
     stage_signing_gate,
     verify_container,
 )
@@ -184,6 +187,8 @@ class StageSigningGateTests(unittest.TestCase):
         )
         self.assertEqual(report.app, str(self.app))
         self.assertEqual(report.fixture, str(self.fixture))
+        self.assertEqual(report.layout, "loose")
+        self.assertEqual(report.probe_path, PROBE_BUNDLE_PATH)
         self.assertEqual(report.probe_size, len(self.container))
         self.assertEqual(report.output, str(self.output))
         self.assertTrue(self.output.is_file())
@@ -217,6 +222,68 @@ class StageSigningGateTests(unittest.TestCase):
         self.assertEqual(arguments[2], "-o")
         self.assertTrue(arguments[3].endswith("/Frameworks/libprobe.dylib"))
 
+    def test_stages_framework_fallback_with_info_plist(self) -> None:
+        converter = make_converter(self.directory, output=self.container)
+        report = stage_signing_gate(
+            app=self.app,
+            fixture=self.fixture,
+            converter=converter,
+            output=self.output,
+            layout="framework",
+        )
+        self.assertEqual(report.layout, "framework")
+        self.assertEqual(report.probe_path, FRAMEWORK_PROBE_BUNDLE_PATH)
+        self.assertEqual(report.probe_size, len(self.container))
+        self.assertFalse(
+            (self.app / "Frameworks" / "libprobe.framework").exists(),
+            "source app bundle must stay unchanged",
+        )
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertIsNone(archive.testzip())
+            names = set(archive.namelist())
+            self.assertIn(f"Payload/Peakarium.app/{FRAMEWORK_PROBE_BUNDLE_PATH}", names)
+            self.assertIn(
+                "Payload/Peakarium.app/Frameworks/libprobe.framework/Info.plist", names
+            )
+            self.assertNotIn(
+                f"Payload/Peakarium.app/{PROBE_BUNDLE_PATH}", names
+            )
+            probe = archive.getinfo(
+                f"Payload/Peakarium.app/{FRAMEWORK_PROBE_BUNDLE_PATH}"
+            )
+            self.assertEqual(archive.read(probe), self.container)
+            self.assertEqual((probe.external_attr >> 16) & 0o777, 0o755)
+            plist = archive.read(
+                "Payload/Peakarium.app/Frameworks/libprobe.framework/Info.plist"
+            ).decode("utf-8")
+            self.assertEqual(plist, FRAMEWORK_INFO_PLIST)
+            self.assertIn("<string>libprobe</string>", plist)
+            self.assertIn("<string>FMWK</string>", plist)
+        self.assertEqual(report.entry_count, len(names))
+        arguments = (
+            (self.directory / "converter-args.txt").read_text(encoding="utf-8").splitlines()
+        )
+        self.assertEqual(arguments[0], "convert")
+        self.assertEqual(arguments[1], str(self.fixture))
+        self.assertEqual(arguments[2], "-o")
+        self.assertTrue(
+            arguments[3].endswith("/Frameworks/libprobe.framework/libprobe")
+        )
+
+    def test_rejects_unknown_layout(self) -> None:
+        converter = make_converter(self.directory, output=self.container)
+        with self.assertRaisesRegex(SigningGateError, "unknown signing-gate layout"):
+            stage_signing_gate(
+                app=self.app,
+                fixture=self.fixture,
+                converter=converter,
+                output=self.output,
+                layout="bundle",
+            )
+        self.assertFalse(self.output.exists())
+        with self.assertRaisesRegex(SigningGateError, "unknown signing-gate layout"):
+            probe_bundle_path("bundle")
+
     def test_cli_prints_gate_summary(self) -> None:
         converter = make_converter(self.directory, output=self.container)
         output = io.StringIO()
@@ -237,9 +304,39 @@ class StageSigningGateTests(unittest.TestCase):
         self.assertEqual(status, 0)
         text = output.getvalue()
         self.assertIn("Peakarium signing gate", text)
+        self.assertIn("layout      loose", text)
         self.assertIn(PROBE_BUNDLE_PATH, text)
         self.assertIn("Sideloadly", text)
         self.assertTrue(self.output.is_file())
+
+    def test_cli_framework_layout(self) -> None:
+        converter = make_converter(self.directory, output=self.container)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = main(
+                [
+                    "signing-gate",
+                    "--layout",
+                    "framework",
+                    "--app",
+                    str(self.app),
+                    "--fixture",
+                    str(self.fixture),
+                    "--converter",
+                    str(converter),
+                    "--output",
+                    str(self.output),
+                ]
+            )
+        self.assertEqual(status, 0)
+        text = output.getvalue()
+        self.assertIn("layout      framework", text)
+        self.assertIn(FRAMEWORK_PROBE_BUNDLE_PATH, text)
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertIn(
+                f"Payload/Peakarium.app/{FRAMEWORK_PROBE_BUNDLE_PATH}",
+                archive.namelist(),
+            )
 
     def test_rejects_missing_app_bundle(self) -> None:
         converter = make_converter(self.directory, output=self.container)
