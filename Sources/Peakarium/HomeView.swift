@@ -82,7 +82,7 @@ struct HomeView: View {
                     .textCase(.uppercase)
                     .foregroundStyle(statusColor)
                 Spacer(minLength: 8)
-                Text("Jalon 0")
+                Text("Jalon 1")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
