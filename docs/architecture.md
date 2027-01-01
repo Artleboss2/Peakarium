@@ -214,13 +214,33 @@ block pointer in Darwin TSD slot 6, or run on the iPhone.
   rounding and validate a non-null signal mask argument (8-byte sigset)
   without applying it because signal delivery is not implemented. Host
   `revents` are filtered to the requested bits plus `POLLERR`, `POLLHUP` and
-  `POLLNVAL`; `POLLRDHUP` is mapped only where the host defines it.
-  AF_UNIX pathname bind/connect and AF_UNIX sendto/sendmsg destinations
-  return `-ENOSYS`. Real signal delivery remains counted as
-  unsupported; symlinks are never followed in guest mounts. The socket and
-  polling tests run on Linux; Darwin-specific `sockaddr` length fields and
-  `SO_NOSIGPIPE` are compile-guarded and not exercised on a Mac or iPhone
-  yet.
+  `POLLNVAL`; `POLLRDHUP` is mapped only where the host defines it. epoll v0
+  adds `epoll_create1`, `epoll_ctl` and `epoll_pwait`. `epoll_create1` accepts
+  only `EPOLL_CLOEXEC` and returns an anon_inode descriptor (`fstat` mode 0600,
+  readlink target `anon_inode:[eventpoll]`, read/write `-EINVAL`, `lseek` 0,
+  `mmap` `-ENODEV`). `epoll_ctl` supports ADD/MOD/DEL over sockets and
+  pollable host descriptors; regular files, directories and memfd return
+  `-EPERM`, targeting another epoll descriptor returns `-EOPNOTSUPP` and
+  adding the epoll descriptor to itself returns `-EINVAL`. Event bits cover
+  `EPOLLIN`, `EPOLLPRI`, `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP`, `EPOLLRDNORM`,
+  `EPOLLRDBAND`, `EPOLLWRNORM`, `EPOLLWRBAND` and `EPOLLRDHUP`, plus
+  `EPOLLONESHOT` and `EPOLLET`; `EPOLLEXCLUSIVE`, `EPOLLWAKEUP` and unknown
+  bits return `-EINVAL`, and `EPOLLERR`/`EPOLLHUP` are always reported.
+  `epoll_pwait` accepts up to 1048576 events, waits through host `poll(2)`
+  using the same millisecond timeout and validated-but-unapplied 8-byte
+  signal mask rules as `ppoll`, and returns the 12-byte packed `epoll_event`.
+  `EPOLLONESHOT` disables an entry until MOD; `EPOLLET` reports once until a
+  wait observes the descriptor not ready or MOD resets it, so events that
+  arrive while readiness stays asserted are not distinguished. Entries are
+  keyed by guest fd and removed when that fd closes or changes; a per-instance
+  wakeup pipe wakes blocked waits on `epoll_ctl` changes and descriptor
+  closes, and epoll descriptors report no readiness in `ppoll`/`pselect6`.
+  AF_UNIX pathname bind/connect and AF_UNIX
+  sendto/sendmsg destinations return `-ENOSYS`. Real signal delivery remains
+  counted as unsupported; symlinks are never followed in guest mounts. The
+  socket and polling tests run on Linux; Darwin-specific `sockaddr` length
+  fields and `SO_NOSIGPIPE` are compile-guarded and not exercised on a Mac or
+  iPhone yet.
 
 ### Library conversion (build time)
 
