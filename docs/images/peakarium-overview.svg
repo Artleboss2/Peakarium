@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
   <title id="title">Peakarium overview</title>
-  <desc id="desc">Build-time conversion of an Android arm64 APK into one IPA installed with Sideloadly: inspect, plan, convert, stage and package v0 exist on the computer. The SwiftUI shell exists on an iPhone 11 while runtime wiring, guest system and bridges are planned; loader and syscall v0 cores are host-tested.</desc>
+  <desc id="desc">Build-time conversion of an Android arm64 APK into one IPA installed with Sideloadly: inspect, plan, convert, stage and package v0 exist on the computer. The SwiftUI shell exists on an iPhone 11 while runtime wiring and bridges are planned; loader, syscall and Guest System v0 cores are host-tested (the guest core is not Bionic and has no iOS host backends yet).</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#0B0B0B"/>
@@ -82,7 +82,7 @@
 
     <rect x="636" y="250" width="492" height="48" rx="9" fill="#FAFAF8" stroke="#8F8F8F" stroke-width="1.5" stroke-dasharray="6 5"/>
     <text x="654" y="270" font-size="14" font-weight="700">Peakarium runtime · wiring planned</text>
-    <text x="654" y="287" font-size="11" fill="#555555">loader/syscall v0 cores exist · guest system + mini-JVM planned</text>
+    <text x="654" y="287" font-size="11" fill="#555555">loader/syscall/guest v0 cores exist · iOS wiring + mini-JVM planned</text>
 
     <path d="M 882 298 L 882 312 L 753 312 L 753 322" fill="none" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
     <path d="M 882 312 L 1011 312 L 1011 322" fill="none" stroke="#0B0B0B" stroke-width="1.5" marker-end="url(#arrow)"/>
