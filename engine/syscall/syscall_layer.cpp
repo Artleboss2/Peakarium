@@ -572,6 +572,10 @@ std::int64_t SyscallLayer::handle(std::uint64_t number, const std::uint64_t args
         case linux_abi::kSysReadlinkat:
             return impl_->handle_files(number, arguments);
 
+        // Descriptor controls.
+        case linux_abi::kSysIoctl:
+            return impl_->handle_ioctl(arguments);
+
         // Sockets.
         case linux_abi::kSysSocket:
         case linux_abi::kSysSocketpair:
