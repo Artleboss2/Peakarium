@@ -52,8 +52,8 @@ std::int64_t realtime_now(linux_abi::LinuxTimespec& out) {
     return current_timespec(linux_abi::kClockRealtime, out);
 }
 
-void clear_mem_special_bits_locked(OpenFile& file) {
-    if (::geteuid() != 0) {
+void clear_mem_special_bits_locked(Impl& impl, OpenFile& file) {
+    if (impl.euid != 0) {
         file.mem_mode &= ~(linux_abi::kSIsuid | linux_abi::kSIsgid);
     }
 }
@@ -269,17 +269,13 @@ std::int64_t chown_open_file(Impl& impl, OpenFile& file, std::uint32_t owner,
             return 0;
         case OpenFile::Kind::Memfd: {
             std::lock_guard<std::mutex> lock(impl.mutex);
-            if (::geteuid() != 0) {
-                if (change_uid && owner != static_cast<std::uint32_t>(::geteuid())) {
-                    return -linux_abi::kEperm;
-                }
-                if (change_gid && group != static_cast<std::uint32_t>(::getegid())) {
-                    return -linux_abi::kEperm;
-                }
+            if (impl.euid != 0) {
+                if (change_uid && owner != impl.euid) return -linux_abi::kEperm;
+                if (change_gid && group != impl.egid) return -linux_abi::kEperm;
             }
             if (change_uid) file.mem_uid = owner;
             if (change_gid) file.mem_gid = group;
-            if (change_uid || change_gid) clear_mem_special_bits_locked(file);
+            if (change_uid || change_gid) clear_mem_special_bits_locked(impl, file);
             touch_mem_times_locked(file, false, false, true);
             return 0;
         }
@@ -477,7 +473,7 @@ std::int64_t truncate_open_file(Impl& impl, OpenFile& file, std::int64_t length)
             } catch (const std::length_error&) {
                 return -linux_abi::kEfbig;
             }
-            clear_mem_special_bits_locked(file);
+            clear_mem_special_bits_locked(impl, file);
             touch_mem_times_locked(file, false, true, true);
             return 0;
         }
@@ -521,7 +517,7 @@ std::int64_t fallocate_memfd(Impl& impl, OpenFile& file, std::uint32_t mode,
     } catch (const std::length_error&) {
         return -linux_abi::kEfbig;
     }
-    clear_mem_special_bits_locked(file);
+    clear_mem_special_bits_locked(impl, file);
     touch_mem_times_locked(file, false, true, true);
     return 0;
 }
