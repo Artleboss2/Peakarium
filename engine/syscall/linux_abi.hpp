@@ -85,15 +85,50 @@ constexpr std::uint64_t kSysClockGetres = 114;
 constexpr std::uint64_t kSysClockNanosleep = 115;
 constexpr std::uint64_t kSysSchedGetaffinity = 123;
 constexpr std::uint64_t kSysSchedYield = 124;
+constexpr std::uint64_t kSysKill = 129;
+constexpr std::uint64_t kSysTkill = 130;
+constexpr std::uint64_t kSysTgkill = 131;
+constexpr std::uint64_t kSysSigaltstack = 132;
+constexpr std::uint64_t kSysRtSigsuspend = 133;
 constexpr std::uint64_t kSysRtSigaction = 134;
 constexpr std::uint64_t kSysRtSigprocmask = 135;
+constexpr std::uint64_t kSysRtSigpending = 136;
+constexpr std::uint64_t kSysRtSigtimedwait = 137;
+constexpr std::uint64_t kSysRtSigqueueinfo = 138;
+constexpr std::uint64_t kSysSetregid = 143;
+constexpr std::uint64_t kSysSetgid = 144;
+constexpr std::uint64_t kSysSetreuid = 145;
+constexpr std::uint64_t kSysSetuid = 146;
+constexpr std::uint64_t kSysSetresuid = 147;
+constexpr std::uint64_t kSysGetresuid = 148;
+constexpr std::uint64_t kSysSetresgid = 149;
+constexpr std::uint64_t kSysGetresgid = 150;
+constexpr std::uint64_t kSysSetfsuid = 151;
+constexpr std::uint64_t kSysSetfsgid = 152;
+constexpr std::uint64_t kSysTimes = 153;
+constexpr std::uint64_t kSysSetpgid = 154;
+constexpr std::uint64_t kSysGetpgid = 155;
+constexpr std::uint64_t kSysGetsid = 156;
+constexpr std::uint64_t kSysSetsid = 157;
+constexpr std::uint64_t kSysGetgroups = 158;
+constexpr std::uint64_t kSysSetgroups = 159;
 constexpr std::uint64_t kSysUname = 160;
+constexpr std::uint64_t kSysGetrlimit = 163;
+constexpr std::uint64_t kSysSetrlimit = 164;
+constexpr std::uint64_t kSysGetrusage = 165;
+constexpr std::uint64_t kSysGetcpu = 168;
 constexpr std::uint64_t kSysUmask = 166;
 constexpr std::uint64_t kSysPrctl = 167;
 constexpr std::uint64_t kSysGettimeofday = 169;
 constexpr std::uint64_t kSysGetpid = 172;
 constexpr std::uint64_t kSysGetppid = 173;
+constexpr std::uint64_t kSysGetuid = 174;
+constexpr std::uint64_t kSysGeteuid = 175;
+constexpr std::uint64_t kSysGetgid = 176;
+constexpr std::uint64_t kSysGetegid = 177;
 constexpr std::uint64_t kSysGettid = 178;
+constexpr std::uint64_t kSysRtTgsigqueueinfo = 240;
+constexpr std::uint64_t kSysPrlimit64 = 261;
 constexpr std::uint64_t kSysBrk = 214;
 constexpr std::uint64_t kSysMunmap = 215;
 constexpr std::uint64_t kSysMremap = 216;
@@ -409,13 +444,78 @@ constexpr std::uint64_t kSigIgn = 1;
 constexpr std::int32_t kSigBlock = 0;
 constexpr std::int32_t kSigUnblock = 1;
 constexpr std::int32_t kSigSetmask = 2;
+constexpr std::uint64_t kSighup = 1;
+constexpr std::uint64_t kSigint = 2;
+constexpr std::uint64_t kSigquit = 3;
+constexpr std::uint64_t kSigill = 4;
+constexpr std::uint64_t kSigtrap = 5;
+constexpr std::uint64_t kSigabrt = 6;
+constexpr std::uint64_t kSigbus = 7;
+constexpr std::uint64_t kSigfpe = 8;
 constexpr std::uint64_t kSigkill = 9;
+constexpr std::uint64_t kSigusr1 = 10;
+constexpr std::uint64_t kSigsegv = 11;
+constexpr std::uint64_t kSigusr2 = 12;
+constexpr std::uint64_t kSigpipe = 13;
+constexpr std::uint64_t kSigalrm = 14;
+constexpr std::uint64_t kSigterm = 15;
+constexpr std::uint64_t kSigchld = 17;
+constexpr std::uint64_t kSigcont = 18;
 constexpr std::uint64_t kSigstop = 19;
+constexpr std::uint64_t kSigtstp = 20;
+constexpr std::uint64_t kSigttin = 21;
+constexpr std::uint64_t kSigttou = 22;
+constexpr std::uint64_t kSigurg = 23;
+constexpr std::uint64_t kSigxcpu = 24;
+constexpr std::uint64_t kSigxfsz = 25;
+constexpr std::uint64_t kSigvtalrm = 26;
+constexpr std::uint64_t kSigprof = 27;
+constexpr std::uint64_t kSigwinch = 28;
+constexpr std::uint64_t kSigio = 29;
+constexpr std::uint64_t kSigpwr = 30;
+constexpr std::uint64_t kSigsys = 31;
+constexpr std::uint64_t kSigrtmin = 32;
 constexpr std::uint64_t kNsig = 64;
+constexpr std::int32_t kSiUser = 0;
+constexpr std::int32_t kSiKernel = 0x80;
+constexpr std::int32_t kSiQueue = -1;
+constexpr std::int32_t kSiTkill = -6;
+constexpr std::int32_t kSsOnstack = 1;
+constexpr std::int32_t kSsDisable = 2;
+constexpr std::uint64_t kMinSigStksize = 5120;
 
 // prctl.
+constexpr std::int32_t kPrSetPdeathsig = 1;
+constexpr std::int32_t kPrGetPdeathsig = 2;
+constexpr std::int32_t kPrGetDumpable = 3;
+constexpr std::int32_t kPrSetDumpable = 4;
 constexpr std::int32_t kPrSetName = 15;
 constexpr std::int32_t kPrGetName = 16;
+constexpr std::int32_t kPrSetNoNewPrivs = 38;
+constexpr std::int32_t kPrGetNoNewPrivs = 39;
+
+// Resource limits (asm-generic/resource.h).
+constexpr std::int32_t kRlimitCpu = 0;
+constexpr std::int32_t kRlimitFsize = 1;
+constexpr std::int32_t kRlimitData = 2;
+constexpr std::int32_t kRlimitStack = 3;
+constexpr std::int32_t kRlimitCore = 4;
+constexpr std::int32_t kRlimitRss = 5;
+constexpr std::int32_t kRlimitNproc = 6;
+constexpr std::int32_t kRlimitNofile = 7;
+constexpr std::int32_t kRlimitMemlock = 8;
+constexpr std::int32_t kRlimitAs = 9;
+constexpr std::int32_t kRlimitLocks = 10;
+constexpr std::int32_t kRlimitSigpending = 11;
+constexpr std::int32_t kRlimitMsgqueue = 12;
+constexpr std::int32_t kRlimitNice = 13;
+constexpr std::int32_t kRlimitRtprio = 14;
+constexpr std::int32_t kRlimitRttime = 15;
+constexpr std::int32_t kRlimitNlimits = 16;
+constexpr std::uint64_t kRlimInfinity = ~0ULL;
+constexpr std::int32_t kRusageSelf = 0;
+constexpr std::int32_t kRusageChildren = -1;
+constexpr std::int32_t kRusageThread = 1;
 
 // getrandom.
 constexpr std::uint64_t kGrndNonblock = 0x1;
@@ -576,6 +676,106 @@ static_assert(sizeof(LinuxSigaction) == 32);
 static_assert(offsetof(LinuxSigaction, sa_flags) == 8);
 static_assert(offsetof(LinuxSigaction, sa_restorer) == 16);
 static_assert(offsetof(LinuxSigaction, sa_mask) == 24);
+
+// AArch64 stack_t (24 bytes; ss_flags at offset 8, ss_size at 16).
+struct LinuxStack {
+    std::uint64_t ss_sp;
+    std::int32_t ss_flags;
+    std::int32_t reserved;
+    std::uint64_t ss_size;
+};
+static_assert(sizeof(LinuxStack) == 24);
+static_assert(offsetof(LinuxStack, ss_flags) == 8);
+static_assert(offsetof(LinuxStack, ss_size) == 16);
+
+// AArch64 siginfo_t (128 bytes). The first 16 bytes are the header and the
+// union starts at offset 16; kill/queue payloads put si_pid and si_uid at the
+// start of the union and, for SI_QUEUE, si_value at offset 24.
+struct LinuxSiginfo {
+    std::int32_t si_signo;
+    std::int32_t si_errno;
+    std::int32_t si_code;
+    std::int32_t reserved0;
+    union Payload {
+        struct Queue {
+            std::int32_t si_pid;
+            std::uint32_t si_uid;
+            std::uint64_t si_value;
+        } queue;
+        unsigned char raw[112];
+    } payload;
+};
+static_assert(sizeof(LinuxSiginfo) == 128);
+static_assert(offsetof(LinuxSiginfo, si_code) == 8);
+static_assert(offsetof(LinuxSiginfo, payload) == 16);
+static_assert(offsetof(LinuxSiginfo, payload.queue.si_value) == 24);
+
+// AArch64 sigcontext embedded in ucontext_t. The kernel reserves 4096 bytes
+// after pstate; the aligned reserved field starts at offset 288.
+struct LinuxSigcontext {
+    std::uint64_t fault_address;
+    std::uint64_t regs[31];
+    std::uint64_t sp;
+    std::uint64_t pc;
+    std::uint64_t pstate;
+    alignas(16) unsigned char reserved[4096];
+};
+static_assert(sizeof(LinuxSigcontext) == 4384);
+static_assert(offsetof(LinuxSigcontext, sp) == 256);
+static_assert(offsetof(LinuxSigcontext, pc) == 264);
+static_assert(offsetof(LinuxSigcontext, pstate) == 272);
+static_assert(offsetof(LinuxSigcontext, reserved) == 288);
+
+// AArch64 ucontext_t (4560 bytes). uc_sigmask is at offset 40, then 120 bytes
+// of padding before the 16-byte-aligned mcontext at offset 176.
+struct LinuxUcontext {
+    std::uint64_t uc_flags;
+    std::uint64_t uc_link;
+    LinuxStack uc_stack;
+    std::uint64_t uc_sigmask;
+    unsigned char padding[120];
+    LinuxSigcontext uc_mcontext;
+};
+static_assert(offsetof(LinuxUcontext, uc_stack) == 16);
+static_assert(offsetof(LinuxUcontext, uc_sigmask) == 40);
+static_assert(offsetof(LinuxUcontext, uc_mcontext) == 176);
+static_assert(sizeof(LinuxUcontext) == 4560);
+
+// Resource limit and accounting structures (AArch64 Linux layouts).
+struct LinuxRlimit {
+    std::uint64_t rlim_cur;
+    std::uint64_t rlim_max;
+};
+static_assert(sizeof(LinuxRlimit) == 16);
+
+struct LinuxRusage {
+    LinuxTimeval ru_utime;
+    LinuxTimeval ru_stime;
+    std::uint64_t ru_maxrss;
+    std::uint64_t ru_ixrss;
+    std::uint64_t ru_idrss;
+    std::uint64_t ru_isrss;
+    std::uint64_t ru_minflt;
+    std::uint64_t ru_majflt;
+    std::uint64_t ru_nswap;
+    std::uint64_t ru_inblock;
+    std::uint64_t ru_oublock;
+    std::uint64_t ru_msgsnd;
+    std::uint64_t ru_msgrcv;
+    std::uint64_t ru_nsignals;
+    std::uint64_t ru_nvcsw;
+    std::uint64_t ru_nivcsw;
+};
+static_assert(sizeof(LinuxRusage) == 144);
+static_assert(offsetof(LinuxRusage, ru_maxrss) == 32);
+
+struct LinuxTms {
+    std::int64_t tms_utime;
+    std::int64_t tms_stime;
+    std::int64_t tms_cutime;
+    std::int64_t tms_cstime;
+};
+static_assert(sizeof(LinuxTms) == 32);
 
 // File mode type bits (asm-generic/stat.h / Linux).
 constexpr std::uint32_t kSIfmt = 0170000;
