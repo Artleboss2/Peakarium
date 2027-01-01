@@ -6,14 +6,20 @@ build command or the local `peakarium desk` upload page. Converter v0
 (`tools/converter`) turns the probe fixture or an APK's arm64-v8a libraries
 into Mach-O containers; `peakarium signing-gate` adds the probe container to
 `Frameworks/` in the xtool-built app and zips a test IPA, and the shell reports
-whether `dlopen` loaded it. `peakarium build <apk>` resolves the application
-label from `resources.arsc`, stages converted libraries, `assets/` and
+whether `dlopen` loaded it. `--layout loose` (default) stages
+`Frameworks/libprobe.dylib`; `--layout framework` stages
+`Frameworks/libprobe.framework/libprobe` with a framework `Info.plist` as the
+Sideloadly fallback. `peakarium build <apk>` resolves the application label
+from `resources.arsc`, stages converted libraries, `assets/` and
 `peakarium.json` and zips an unsigned IPA against a prebuilt app bundle. The
 runtime engine cores (`engine/loader`, `engine/syscall` with memory, files,
 filesystem metadata, sockets, ioctl, polling, process identity/limits and
-signals v0) are tested on the build machine but not yet wired into the app;
-the full probe app does not exist yet. The signing gate still has to be built,
-signed with Sideloadly, and checked on the iPhone 11 as described below.
+signals v0, and the portable Guest System v0 core in `engine/guest`) are tested
+on the build machine but not yet wired into the app; the Guest System v0 core
+is not Bionic and its iOS host backends (ANGLE/Metal, `CAMetalLayer`,
+`AVAudioEngine`) are still to do, and the full probe app does not exist yet.
+The signing gate still has to be built, signed with Sideloadly, and checked on
+the iPhone 11 as described below.
 
 <p align="center">
   <img src="images/building-flow.svg" alt="Five steps: prepare the Mac, clone and check, build the shell, stage the signing gate IPA, and check on the iPhone 11" width="100%">
@@ -96,9 +102,10 @@ swift test
 # 4. Converter v0: build and test (clang++ from the Command Line Tools)
 make -C tools/converter test
 
-# 5. Loader and syscall cores v0 (C++20, no Xcode needed)
+# 5. Loader, syscall and Guest System v0 cores (C++20, no Xcode needed)
 make -C engine/loader test
 make -C engine/syscall test
+make -C engine/guest test
 
 # 6. Build the shell IPA
 xtool dev build --ipa --configuration release
@@ -119,8 +126,12 @@ fixture, stage the container and package an unsigned IPA:
 make -C tools/converter
 xtool dev build --ipa --configuration release
 
-# 2. Stage the probe container and package the signing gate IPA
+# 2. Stage the probe container and package the signing gate IPA (loose layout)
 PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate
+
+# Fallback if Sideloadly refuses the loose dylib: framework layout
+PYTHONPATH=tools/peakarium python3 -m peakarium signing-gate \
+  --layout framework --output xtool/Peakarium-signing-gate-framework.ipa
 ```
 
 The command defaults to `xtool/Peakarium.app` and writes
@@ -128,13 +139,17 @@ The command defaults to `xtool/Peakarium.app` and writes
 `tools/converter/build/peakarium-converter convert` on
 `tools/converter/tests/fixtures/libprobe.so`, checks the Mach-O container
 (arm64, iOS, no writable-and-executable segment, `PKRMACH1` metadata), copies
-the app bundle, adds `Frameworks/libprobe.dylib`, and zips
-`Payload/Peakarium.app`. It does not sign the IPA. Override the paths with
-`--app`, `--fixture`, `--converter`, and `--output`.
+the app bundle, stages the probe, and zips `Payload/Peakarium.app`. It does not
+sign the IPA. `--layout loose` (default) adds `Frameworks/libprobe.dylib`;
+`--layout framework` adds `Frameworks/libprobe.framework/libprobe` and its
+`Info.plist` (executable `libprobe`, package type `FMWK`). Override the paths
+with `--app`, `--fixture`, `--converter`, and `--output`.
 
 The IPA contains no manifest, so the shell still shows its base home screen.
-The `Signing gate` line on the screen reports the `dlopen` result after
-Sideloadly signs and installs it (see the steps below).
+The shell looks for `Frameworks/libprobe.dylib` first, then
+`Frameworks/libprobe.framework/libprobe`; the `Signing gate` line on the screen
+reports the `dlopen` result after Sideloadly signs and installs it (see the
+steps below).
 
 ## Build an APK into an IPA (milestone 1, step 5)
 
@@ -206,17 +221,18 @@ Limit entitlement. Peakarium is built to need none of it.
 ## Assumption to check in milestone 1: Sideloadly and nested code
 
 The converted Android libraries live in `Frameworks/`, and iOS allows loading
-them only if they are signed with the same certificate as the app. The
-signing gate IPA tests this assumption directly: its home screen says
-`Conteneur chargé depuis Frameworks/` when Sideloadly re-signed
-`Frameworks/libprobe.dylib` and `dlopen` loaded it. This check is still open
-until it runs on the iPhone 11.
+them only if they are signed with the same certificate as the app. The signing gate IPA tests this assumption directly: its home screen says
+`Conteneur chargé depuis Frameworks/` when Sideloadly re-signed the staged
+probe and `dlopen` loaded it. This check is still open until it runs on the
+iPhone 11.
 
-If the line says `Chargement refusé — ...` with a code-signature error,
-Sideloadly left the nested dylib unsigned. Fallbacks: ship each converted
-library as an embedded `.framework` bundle (the form iOS and Sideloadly handle
-by default), or sign the IPA with your own certificate before installing. The
-packaging tool owns the choice; nothing changes on the iPhone.
+If the line says `Chargement refusé — ...` with a code-signature error and the
+IPA was staged with the default `--layout loose`, stage the fallback with
+`--layout framework` and reinstall it. That layout ships the probe as an
+embedded `.framework` bundle (`Frameworks/libprobe.framework/libprobe` with an
+`Info.plist`), the form iOS and Sideloadly handle by default. If the framework
+layout is also refused, sign the IPA with your own certificate before
+installing. The packaging tool owns the choice; nothing changes on the iPhone.
 
 ## What is not needed
 
@@ -238,5 +254,5 @@ packaging tool owns the choice; nothing changes on the iPhone.
 - `peakarium signing-gate` says the converter binary is missing: run
   `make -C tools/converter`.
 - The `Signing gate` line says `Chargement refusé`: read the dyld message. A
-  code-signature error means Sideloadly did not re-sign the nested dylib; see
-  the fallback above.
+  code-signature error with the loose layout means Sideloadly did not re-sign
+  the nested dylib; try `--layout framework` as described above.
