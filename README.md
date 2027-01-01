@@ -23,9 +23,17 @@ environment the APK needs.
   <img src="docs/images/peakarium-overview.svg" alt="Peakarium build-time pipeline on the computer and planned runtime on the iPhone" width="100%">
 </p>
 
-The build side runs on the computer: `APK → peakarium inspect → plan → converter v0 → IPA`.
-The device side runs on the iPhone 11: `IPA → Sideloadly → Peakarium shell → runtime → converted libraries`.
-Milestone 1 is active: converter v0, the signing gate harness, `peakarium build` (with `resources.arsc` label resolution), the local `peakarium desk` upload page, and the loader/syscall v0 cores exist; guest system and probe runtime are still planned.
+The build side runs on the computer: `APK → peakarium build (inspect · plan ·
+convert · stage · package) → unsigned IPA`; `peakarium desk` serves the same
+build from a local page.
+The device side runs on the iPhone 11: `IPA → Sideloadly → Peakarium shell →
+runtime → converted libraries`.
+Milestone 1 is active: converter v0, the signing gate harness, `peakarium
+build` (with `resources.arsc` label resolution), the local `peakarium desk`
+upload page, and the loader/syscall v0 cores exist. The syscall core covers
+memory, files, filesystem metadata, sockets, ioctl, polling, process
+identity/limits and signals v0; guest system, runtime wiring and the probe app
+are still planned.
 
 ## Roadmap at a glance
 
@@ -52,7 +60,7 @@ Every milestone ends with a check on the iPhone 11 — details in
 | [`tools/converter`](tools/converter) | C++20 converter v0: ELF → Mach-O container |
 | [`Tests/PeakariumCoreTests`](Tests/PeakariumCoreTests) | XCTest suite and its launch-state graph |
 | [`docs`](docs) | product, architecture, roadmap and container format |
-| `engine/` | runtime cores: loader v0 and syscall v0; guest system, JVM, graphics planned |
+| `engine/` | runtime cores: loader v0 and syscall v0 (files, sockets, polling, process identity/limits, signals); guest system, JVM, graphics planned |
 
 ## Run the checks
 
@@ -75,8 +83,10 @@ build <apk>` (resolves the application label from `resources.arsc` when
 needed, converts arm64 libraries, stages assets and `peakarium.json`, zips an
 unsigned IPA from a prebuilt app bundle), the local `peakarium desk` upload
 page (choose an APK in the browser, download the unsigned IPA), and the
-portable loader and syscall cores v0 in `engine/loader` and `engine/syscall`.
-All of these are tested here; the signing gate still has to be built with
+portable loader and syscall cores v0 in `engine/loader` and `engine/syscall`
+(the syscall core includes files, filesystem metadata, sockets, ioctl,
+polling, process identity/limits and signals v0). All of these are tested
+here; the signing gate still has to be built with
 xtool, signed with Sideloadly and run on the iPhone 11, and the engine cores
 are not yet wired into the app. The guest system, the probe app and the
 runtime start do not exist yet, so the base IPA built from this tree is still
